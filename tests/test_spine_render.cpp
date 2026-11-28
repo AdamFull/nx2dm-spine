@@ -95,7 +95,7 @@ TEST_CASE("spine: a skeleton reaches the framebuffer, and walking changes it") {
 
   const gfx::shader_handle shader = load_mesh_shader(device);
   if (!shader.valid())
-    SKIP("shaders are not built in this configuration");
+    SKIP_UNBUILT("shaders are not built in this configuration");
 
   nx::vfs::initialize();
   nx::vfs::Device *const host = nx::vfs::make_host_device(
