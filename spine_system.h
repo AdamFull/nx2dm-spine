@@ -83,6 +83,9 @@ public:
   [[nodiscard]] bool failed(nx::string_view path) const {
     return m_failed.find(path) != m_failed.end();
   }
+  /// Why @p path did not load, or why its newest reload did not while its
+  /// last valid generation stays; empty when neither failed.
+  [[nodiscard]] nx::string_view failure(nx::string_view path) const;
 
   void set_texture_resolver(TextureResolver resolver) {
     m_resolve = std::move(resolver);
@@ -192,6 +195,8 @@ private:
   nx::vector<LoadingSkeleton> m_loading;
   /// Why each path that failed did, until a hot reload clears it.
   nx::string_map<nx::string> m_failed;
+  /// Why each cached path's newest reload failed, until one succeeds.
+  nx::string_map<nx::string> m_reload_failed;
 
   nx::vector<scene::Entity> m_pending;
   nx::vector<SpineInstance *> m_posed;

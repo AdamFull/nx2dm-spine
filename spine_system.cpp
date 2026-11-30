@@ -399,8 +399,10 @@ usize SpineSystem::reload_changed(
     if (!load_skeleton(path.view(), m_resolve, fresh, error)) {
       nx::logw("spine: '{}' changed but its last valid generation remains: {}",
                path, error);
+      m_reload_failed.insert_or_assign(path, std::move(error));
       continue;
     }
+    (void)m_reload_failed.erase(path);
     cached.asset = fresh;
     cached.stamp = source_stamp(fresh.dependencies());
     for (scene::registry_t *const registry : registries)
@@ -461,8 +463,18 @@ usize SpineSystem::textures_in_use(scene::registry_t &registry,
   return components;
 }
 
+nx::string_view SpineSystem::failure(const nx::string_view path) const {
+  if (const auto failed = m_failed.find(path); failed != m_failed.end())
+    return failed->second.view();
+  if (const auto stale = m_reload_failed.find(path);
+      stale != m_reload_failed.end())
+    return stale->second.view();
+  return {};
+}
+
 void SpineSystem::clear_assets() {
   m_assets.clear();
+  m_reload_failed.clear();
   m_resolve = {};
 }
 

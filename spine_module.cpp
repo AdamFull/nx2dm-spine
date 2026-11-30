@@ -13,6 +13,7 @@
 #include "scene/sampler.h"
 #if NX_WITH_EDITOR
 #include "editor/pick.h"
+#include "spine/spine_asset_preview.h"
 #endif
 
 namespace nxe::spine2d {
@@ -76,6 +77,7 @@ public:
                    scene.registry(), lo, hi,
                    [&](const scene::Entity e, i32) { out.push_back(e); });
              })});
+    ctx.add_asset_preview(asset_preview_kind(m_system));
 #endif
     return true;
   }
@@ -96,16 +98,18 @@ public:
   bool on_attach(ModuleContext &ctx) override {
     ctx.schedule().define(
         UPDATE_SYSTEM, sys::SystemFn([this, &ctx](const sys::Context &c) {
-          if (m_textures.pump(ctx) != 0)
-            (void)m_system.refresh_textures();
+          pump_textures(ctx);
           (void)m_system.update(ctx.scene().registry(), ctx.scene().assets(),
                                 c.dt);
           release_unused(ctx);
         }));
     ctx.schedule().add(sys::Stage::Update, UPDATE_SYSTEM);
-    // Other scenes are posed alone; their events are not the game's.
+    // Other scenes are posed alone; their events are not the game's. Their
+    // pages arrive here too, as the game's update does not run while an
+    // editor shows a preview without simulating.
     ctx.add_scene_update(
-        SceneUpdateFn([this](scene::Scene &scene, const f32 dt) {
+        SceneUpdateFn([this, &ctx](scene::Scene &scene, const f32 dt) {
+          pump_textures(ctx);
           (void)m_system.pose(scene.registry(), scene.assets(), dt);
         }));
 
@@ -151,6 +155,11 @@ public:
   }
 
 private:
+  void pump_textures(ModuleContext &ctx) {
+    if (m_textures.pump(ctx) != 0)
+      (void)m_system.refresh_textures();
+  }
+
   /// Lets go of the skeletons and texture pages no component uses any more,
   /// once a component has come or gone: an unloaded level must not keep them.
   void release_unused(ModuleContext &ctx) {

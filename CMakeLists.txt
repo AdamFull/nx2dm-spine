@@ -32,7 +32,8 @@ set_target_properties(nx_spine PROPERTIES FOLDER "modules")
 
 nx_module(spine
         DISPLAY "the Spine 2D runtime integration"
-        SOURCES spine_module.cpp spine_scripting.cpp
+        SOURCES spine_module.cpp spine_scripting.cpp spine_asset_preview.cpp
+        spine_asset_preview.h
         DEPENDS nx::spine)
 
 if (NX_BUILD_TESTS)

@@ -8,6 +8,7 @@
 #include "app/module_system/module.h"
 #include "core/foundation/threading/thread.h"
 #include "core/foundation/vfs/vfs.h"
+#include "spine/spine_asset_preview.h"
 #include "spine/spine_assets.h"
 #include "spine/spine_module.h"
 
@@ -55,6 +56,40 @@ struct Harness {
   Harness(const Harness &) = delete;
   Harness &operator=(const Harness &) = delete;
 };
+
+#if NX_WITH_EDITOR
+/// @p state's list named @p name; null for none.
+[[nodiscard]] const AssetPreviewList *list_named(const AssetPreviewState &state,
+                                                 const nx::string_view name) {
+  for (const AssetPreviewList &list : state.lists)
+    if (list.name == name)
+      return &list;
+  return nullptr;
+}
+
+[[nodiscard]] bool lists(const AssetPreviewList &list,
+                         const nx::string_view value) {
+  for (const nx::string &each : list.values)
+    if (each == value)
+      return true;
+  return false;
+}
+
+/// What @p window's preview shows once its asset is no longer loading.
+[[nodiscard]] std::optional<AssetPreviews::Description>
+settled(Harness &h, const rt::WindowId window) {
+  std::optional<AssetPreviews::Description> seen;
+  for (u32 frame = 0; frame < 3000; ++frame) {
+    h.engine->on_tick(h.platform, 1.0 / 60.0);
+    seen = h.engine->asset_previews().describe(window);
+    if (!seen.has_value() ||
+        seen->state.status != AssetPreviewState::Status::Loading)
+      return seen;
+    nx::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return seen;
+}
+#endif
 
 /// How far @p e's first track has played.
 [[nodiscard]] f32 track_time(scene::Scene &scene, const scene::Entity e) {
@@ -256,3 +291,107 @@ TEST_CASE("spine: a window layer bound to a scene draws its skeletons") {
   h.engine->close_window(window);
   nx::vfs::unmount(fixture);
 }
+
+#if NX_WITH_EDITOR
+TEST_CASE("spine: an asset preview lists spineboy's animations and skins and "
+          "plays the one chosen") {
+  NX_REQUIRE_FIXTURE();
+  Harness h;
+  if (!h.ready)
+    SKIP("no usable RHI device");
+  const nx::vfs::MountId fixture = nx::vfs::mount(
+      "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
+  REQUIRE(fixture.valid());
+  AssetPreviews &previews = h.engine->asset_previews();
+  REQUIRE(previews.claim(BUNDLE) != nullptr);
+  const rt::WindowId window =
+      previews.open({.path = nx::string(BUNDLE), .size = {64.f, 64.f}});
+  REQUIRE(window.valid());
+  // Chosen while it loads, played once it has.
+  AssetPreviewChoice jump;
+  jump.set(spine2d::PREVIEW_ANIMATION, "jump");
+  jump.loop = false;
+  REQUIRE(previews.set(window, BUNDLE, jump));
+
+  std::optional<AssetPreviews::Description> seen = settled(h, window);
+  REQUIRE(seen.has_value());
+  REQUIRE(seen->state.status == AssetPreviewState::Status::Shown);
+  const AssetPreviewList *animations =
+      list_named(seen->state, spine2d::PREVIEW_ANIMATION);
+  const AssetPreviewList *const skins =
+      list_named(seen->state, spine2d::PREVIEW_SKIN);
+  REQUIRE(animations != nullptr);
+  REQUIRE(skins != nullptr);
+  for (const nx::string_view name : {"walk", "run", "jump", "idle"})
+    CHECK(lists(*animations, name));
+  CHECK(animations->value == "jump");
+  CHECK(lists(*skins, "default"));
+  CHECK(skins->value == "default");
+  CHECK(!seen->loop);
+  REQUIRE(seen->state.duration.has_value());
+  CHECK(*seen->state.duration > 0.f);
+  // Spineboy stands some hundreds of units tall, and the camera shows him.
+  const f32 tall = seen->state.hi.y - seen->state.lo.y;
+  CHECK(tall > 100.f);
+  CHECK(previews.view_height(window) >= tall);
+
+  AssetPreviewChoice walk;
+  walk.set(spine2d::PREVIEW_ANIMATION, "walk");
+  REQUIRE(previews.set(window, BUNDLE, walk));
+  seen = previews.describe(window);
+  REQUIRE(seen.has_value());
+  animations = list_named(seen->state, spine2d::PREVIEW_ANIMATION);
+  REQUIRE(animations != nullptr);
+  CHECK(animations->value == "walk");
+  CHECK(seen->loop);
+
+  // A skeleton that is not there fails, and says why.
+  REQUIRE(previews.set(window, "/spine/missing.nxspine", {}));
+  seen = settled(h, window);
+  REQUIRE(seen.has_value());
+  CHECK(seen->state.status == AssetPreviewState::Status::Failed);
+  CHECK(!seen->state.error.empty());
+  REQUIRE(previews.close(window));
+  h.engine->on_tick(h.platform, 1.0 / 60.0);
+  nx::vfs::unmount(fixture);
+}
+
+TEST_CASE("spine: an asset preview draws its skeleton's pages while the game "
+          "is paused") {
+  NX_REQUIRE_FIXTURE();
+  Harness h;
+  if (!h.ready)
+    SKIP("no usable RHI device");
+  const nx::vfs::MountId fixture = nx::vfs::mount(
+      "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
+  REQUIRE(fixture.valid());
+  h.engine->set_paused(true);
+  AssetPreviews &previews = h.engine->asset_previews();
+  const rt::WindowId window =
+      previews.open({.path = nx::string(BUNDLE), .size = {128.f, 128.f}});
+  REQUIRE(window.valid());
+  const std::optional<AssetPreviews::Description> seen = settled(h, window);
+  REQUIRE(seen.has_value());
+  REQUIRE(seen->state.status == AssetPreviewState::Status::Shown);
+
+  // A page with no texture draws white; spineboy's own pages are coloured.
+  usize coloured = 0;
+  for (u32 attempt = 0; attempt < 20 && coloured < 200u; ++attempt) {
+    const std::optional<FrameCapture> image = capture(h, window);
+    REQUIRE(image.has_value());
+    coloured = 0;
+    for (usize i = 0; i + 3 < image->pixels.size(); i += 4) {
+      const u8 r = image->pixels[i];
+      const u8 g = image->pixels[i + 1];
+      const u8 b = image->pixels[i + 2];
+      const bool drawn_here = r > 40u || g > 40u || b > 40u;
+      const bool white = r > 230u && g > 230u && b > 230u;
+      coloured += drawn_here && !white ? 1u : 0u;
+    }
+  }
+  CHECK(coloured >= 200u);
+  REQUIRE(previews.close(window));
+  h.engine->on_tick(h.platform, 1.0 / 60.0);
+  nx::vfs::unmount(fixture);
+}
+#endif
