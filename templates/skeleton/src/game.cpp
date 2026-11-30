@@ -1,6 +1,5 @@
 #include "app/engine.h"
 #include "app/module_system/script_runtime.h"
-#include "script/luau/luau_backend.h"
 #include "script/luau/luau_runtime.h"
 
 #include "spine/spine_module.h"
@@ -11,6 +10,10 @@ namespace {
 
 class SkeletonGame {
 public:
+  [[nodiscard]] nxe::script::Setup scripts() const {
+    return nxe::script::luau_setup();
+  }
+
   void configure(nxe::EngineConfig &config) {
     config.app.name = "{{project}}";
     config.app.window.title = "{{project}}";
@@ -31,10 +34,7 @@ public:
     engine.scene().set_active_camera(camera);
 
     add_skeleton(engine);
-    if (nxe::start_scripts(engine,
-                           {.backend = nxe::script::luau_backend(),
-                            .expose_game = {},
-                            .load_module = &nxe::script::load_luau_module}))
+    if (nxe::start_scripts(engine))
       (void)engine.scripts().define(engine.schedule(), "skeleton",
                                     "game.skeleton");
 
