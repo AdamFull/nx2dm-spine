@@ -2,6 +2,9 @@
 
 #include "spine/spine_asset_bundle.h"
 
+#include "core/foundation/serialization/json.h"
+#include "core/foundation/strings/format.h"
+
 namespace {
 
 [[nodiscard]] std::span<const u8> bytes(const nx::string_view text) {
@@ -46,6 +49,27 @@ TEST_CASE("spine bundle: descriptor paths are bounded and portable") {
   CHECK_FALSE(nxe::spine2d::parse_spine_descriptor(
       R"({"version":1,"version":1,"skeleton":"hero.skel","atlas":"hero.atlas"})",
       parsed, error));
+}
+
+TEST_CASE("spine bundle: the descriptor schema names what the parser takes") {
+  const nx::json::value schema = nxe::spine2d::spine_descriptor_schema();
+  CHECK(schema["version"].get_u64() == nxe::spine2d::SPINE_BUNDLE_VERSION);
+  const nx::json::value &fields = schema["document"]["fields"];
+  REQUIRE(fields.size() == 2u);
+  CHECK(fields[0]["key"].get_string() == "skeleton");
+  CHECK(fields[1]["key"].get_string() == "atlas");
+
+  nx::string text = R"({"version":1)";
+  for (const nx::json::value &field : fields.as_array()) {
+    CHECK(field["kind"].get_string() == "path");
+    text += nx::format(R"(,"{}":"hero.{}")", field["key"].get_string(),
+                       field["key"].get_string() == "atlas" ? "atlas" : "skel");
+  }
+  text += "}";
+  nxe::spine2d::SpineDescriptor parsed;
+  nx::string error;
+  CHECK(nxe::spine2d::parse_spine_descriptor(text.view(), parsed, error));
+  CHECK(error.empty());
 }
 
 TEST_CASE("spine bundle: encoded metadata retains the authored contract") {

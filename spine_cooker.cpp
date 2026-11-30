@@ -122,6 +122,11 @@ void hash_spine_dependencies(nx::fnv1a64 &hash, const CookContext &context) {
                      inputs.atlas.size());
 }
 
+[[nodiscard]] nx::json::value describe_spine(const nx::string_view extension) {
+  return extension == ".nxspine" ? nxe::spine2d::spine_descriptor_schema()
+                                 : nx::json::value();
+}
+
 } // namespace
 
 bool nx_assetc_register_spine(CookerRegistry &registry, nx::string &error) {
@@ -130,7 +135,8 @@ bool nx_assetc_register_spine(CookerRegistry &registry, nx::string &error) {
                        .version = nxe::spine2d::SPINE_BUNDLE_VERSION,
                        .cook = cook_spine,
                        .contribute_hash = hash_spine_dependencies,
-                       .embedded_sources = SPINE_EMBEDDED},
+                       .embedded_sources = SPINE_EMBEDDED,
+                       .describe = describe_spine},
                       error);
 }
 

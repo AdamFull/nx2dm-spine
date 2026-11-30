@@ -82,6 +82,29 @@ bool parse_spine_descriptor(const nx::string_view text, SpineDescriptor &out,
   }
 }
 
+nx::json::value spine_descriptor_schema() {
+  using nx::json::value;
+  const auto field = [](const nx::string_view key) {
+    value out = value::make_object();
+    out.insert("name", value(key));
+    out.insert("key", value(key));
+    out.insert("kind", value("path"));
+    out.insert("default", value(""));
+    return out;
+  };
+  value fields = value::make_array();
+  fields.push_back(field("skeleton"));
+  fields.push_back(field("atlas"));
+  value descriptor = value::make_object();
+  descriptor.insert("name", value("nxe::spine2d::SpineDescriptor"));
+  descriptor.insert("kind", value("aggregate"));
+  descriptor.insert("fields", std::move(fields));
+  value out = value::make_object();
+  out.insert("version", value(nx::cast<u64>(SPINE_BUNDLE_VERSION)));
+  out.insert("document", std::move(descriptor));
+  return out;
+}
+
 bool parse_spine_atlas_pages(const nx::string_view text,
                              nx::vector<nx::string> &out, nx::string &error) {
   error.clear();

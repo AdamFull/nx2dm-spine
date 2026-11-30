@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/foundation/serialization/json.h"
 #include "core/foundation/serialization/nva.h"
 #include "core/foundation/serialization/resource_bundle.h"
 #include "core/foundation/strings/utf8_string.h"
@@ -25,6 +26,10 @@ struct SpineDescriptor {
 [[nodiscard]] bool parse_spine_descriptor(nx::string_view text,
                                           SpineDescriptor &out,
                                           nx::string &error);
+
+/// The descriptor's fields as assetc's `describe` reports them, for editors
+/// that build a form from it.
+[[nodiscard]] nx::json::value spine_descriptor_schema();
 
 /// Extracts the page images from a Spine text atlas. Page references remain
 /// separate texture assets, but cooking validates that every name is portable
