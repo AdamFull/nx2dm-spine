@@ -43,6 +43,7 @@ void describe(const SpineSystem &system, scene::Scene &scene,
     return;
   }
   out.status = AssetPreviewState::Status::Shown;
+  out.controls = AssetPreviewControl::Loop | AssetPreviewControl::Speed;
   ::spine::Skeleton &skeleton = *instance->skeleton();
   ::spine::SkeletonData &data = skeleton.getData();
   ::spine::TrackEntry *const playing = instance->animation()->getTrack(0);
