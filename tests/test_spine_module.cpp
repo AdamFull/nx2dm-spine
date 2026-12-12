@@ -545,6 +545,21 @@ TEST_CASE("spine: an asset preview offers its skeleton's bones, regions, "
   }
   REQUIRE(previews.set(window, BUNDLE, still));
   CHECK(differ(bare, settle()) == 0u);
+
+  // Over a colour the skeleton still draws, the colour round it.
+  AssetPreviewChoice behind = still;
+  behind.background = float3(0.f, 0.f, 1.f);
+  REQUIRE(previews.set(window, BUNDLE, behind));
+  const FrameCapture blue = settle();
+  usize over = 0;
+  for (usize i = 0; i + 3 < blue.pixels.size(); i += 4)
+    over += blue.pixels[i] > 40u || blue.pixels[i + 1] > 40u ||
+                    blue.pixels[i + 2] < 200u
+                ? 1u
+                : 0u;
+  CHECK(blue.pixels[2] > 200u);
+  CHECK(blue.pixels[0] < 40u);
+  CHECK(over > 200u);
   REQUIRE(previews.close(window));
   h.engine->on_tick(h.platform, 1.0 / 60.0);
   nx::vfs::unmount(fixture);
