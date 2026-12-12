@@ -51,13 +51,8 @@ public:
       nx::loge("{{project}}: Spine service is unavailable");
       return;
     }
-    nx::string error;
-    nxe::spine2d::SpineInstance *const instance = spine->attach(
-        engine.scene().registry(), e, "/spine/spineboy.nxspine", &error);
-    if (instance == nullptr)
-      nx::logw("{{project}}: {}", error);
-    else
-      (void)instance->play("idle");
+    (void)spine->request(engine.scene().registry(), e,
+                         "/spine/spineboy.nxspine");
   }
 };
 
