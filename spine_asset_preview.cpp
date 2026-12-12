@@ -1,20 +1,31 @@
 #include "spine/spine_asset_preview.h"
 
 #if NX_WITH_EDITOR
+#include "core/foundation/containers/small_vector.h"
 #include "core/foundation/math/names.h"
 #include "core/foundation/strings/format.h"
+#include "rendering/render2d/debug_lines.h"
+#include "scene/components.h"
 
 #include "spine/spine_component.h"
 #include "spine/spine_system.h"
 
 #include <spine/Animation.h>
 #include <spine/AnimationState.h>
+#include <spine/Bone.h>
+#include <spine/BoneData.h>
+#include <spine/BonePose.h>
+#include <spine/BoundingBoxAttachment.h>
 #include <spine/Event.h>
 #include <spine/EventData.h>
 #include <spine/EventTimeline.h>
+#include <spine/MeshAttachment.h>
+#include <spine/RegionAttachment.h>
 #include <spine/Skeleton.h>
 #include <spine/SkeletonData.h>
 #include <spine/Skin.h>
+#include <spine/Slot.h>
+#include <spine/SlotPose.h>
 #include <spine/SpineString.h>
 
 #include <algorithm>
@@ -23,6 +34,19 @@
 namespace nxe::spine2d {
 
 namespace {
+
+/// The overlays a skeleton's preview draws, and their colours, rgba8.
+constexpr nx::string_view OVERLAY_BONES = "bones";
+constexpr nx::string_view OVERLAY_REGIONS = "regions";
+constexpr nx::string_view OVERLAY_MESHES = "meshes";
+constexpr nx::string_view OVERLAY_BOXES = "boxes";
+constexpr u32 BONE_RGBA = 0xff40b0ffu;
+constexpr u32 REGION_RGBA = 0xffffc060u;
+constexpr u32 MESH_HULL_RGBA = 0xffd070ffu;
+constexpr u32 MESH_EDGE_RGBA = 0x80d070ffu;
+constexpr u32 BOX_RGBA = 0xff80ff60u;
+/// How many pixels across a bone's joint is drawn.
+constexpr f32 JOINT_PIXELS = 4.f;
 
 [[nodiscard]] nx::string text(const ::spine::String &name) {
   return nx::string(
@@ -89,6 +113,9 @@ void describe(const SpineSystem &system, scene::Scene &scene,
   out.status = AssetPreviewState::Status::Shown;
   out.controls = AssetPreviewControl::Loop | AssetPreviewControl::Speed |
                  AssetPreviewControl::Pause | AssetPreviewControl::Seek;
+  for (const nx::string_view overlay :
+       {OVERLAY_BONES, OVERLAY_REGIONS, OVERLAY_MESHES, OVERLAY_BOXES})
+    out.overlays.push_back(nx::string(overlay));
   if (const SpineEventLog *const log =
           scene.registry().try_get<SpineEventLog>(e))
     tell_happened(*log, out);
@@ -169,6 +196,98 @@ void apply(scene::Scene &scene, const scene::Entity e,
                        choice.seek.value_or(0.f));
 }
 
+struct Overlaid {
+  const float3x3 &world;
+  r2d::DebugLines &lines;
+
+  [[nodiscard]] float2 at(const f32 x, const f32 y) const {
+    return nx::math::mul(world, float3(x, y, 1.f)).xy();
+  }
+  void loop(const nx::small_vector<f32, 64> &xy, const usize count,
+            const u32 rgba) const {
+    nx::small_vector<float2, 32> points;
+    for (usize i = 0; i < count; ++i)
+      points.push_back(at(xy[i * 2], xy[i * 2 + 1]));
+    lines.polyline(points, rgba, true);
+  }
+};
+
+void draw_bones(::spine::Skeleton &skeleton, const Overlaid &out,
+                const f32 world_per_pixel) {
+  ::spine::Array<::spine::Bone *> &bones = skeleton.getBones();
+  for (usize i = 0; i < bones.size(); ++i) {
+    if (!bones[i]->isActive())
+      continue;
+    ::spine::BonePose &pose = bones[i]->getAppliedPose();
+    const f32 length = bones[i]->getData().getLength();
+    const float2 from = out.at(pose.getWorldX(), pose.getWorldY());
+    out.lines.circle(from, JOINT_PIXELS * 0.5f * world_per_pixel, BONE_RGBA, 8);
+    if (length > 0.f)
+      out.lines.line(from,
+                     out.at(pose.getWorldX() + pose.getA() * length,
+                            pose.getWorldY() + pose.getC() * length),
+                     BONE_RGBA);
+  }
+}
+
+void draw_attachments(::spine::Skeleton &skeleton,
+                      const AssetPreviewChoice &choice, const Overlaid &out) {
+  const bool regions = choice.draws(OVERLAY_REGIONS);
+  const bool meshes = choice.draws(OVERLAY_MESHES);
+  const bool boxes = choice.draws(OVERLAY_BOXES);
+  nx::small_vector<f32, 64> xy;
+  ::spine::Array<::spine::Slot *> &slots = skeleton.getSlots();
+  for (usize i = 0; i < slots.size(); ++i) {
+    ::spine::Slot &slot = *slots[i];
+    ::spine::Attachment *const attachment =
+        slot.getAppliedPose().getAttachment();
+    if (attachment == nullptr || !slot.getBone().isActive())
+      continue;
+    const ::spine::RTTI &type = attachment->getRTTI();
+    if (regions && type.isExactly(::spine::RegionAttachment::rtti)) {
+      auto &region = *static_cast<::spine::RegionAttachment *>(attachment);
+      xy.resize(8);
+      region.computeWorldVertices(
+          slot, region.getOffsets(slot.getAppliedPose()).buffer(), xy.data(), 0,
+          2);
+      out.loop(xy, 4, REGION_RGBA);
+    } else if (meshes && type.isExactly(::spine::MeshAttachment::rtti)) {
+      auto &mesh = *static_cast<::spine::MeshAttachment *>(attachment);
+      xy.resize(mesh.getWorldVerticesLength());
+      mesh.computeWorldVertices(skeleton, slot, 0, xy.size(), xy.data(), 0, 2);
+      ::spine::Array<unsigned short> &triangles = mesh.getTriangles();
+      for (usize t = 0; t + 2 < triangles.size(); t += 3)
+        for (usize side = 0; side < 3; ++side) {
+          const usize a = triangles[t + side];
+          const usize b = triangles[t + (side + 1) % 3];
+          out.lines.line(out.at(xy[a * 2], xy[a * 2 + 1]),
+                         out.at(xy[b * 2], xy[b * 2 + 1]), MESH_EDGE_RGBA);
+        }
+      out.loop(xy, nx::cast<usize>(mesh.getHullLength()) / 2, MESH_HULL_RGBA);
+    } else if (boxes && type.isExactly(::spine::BoundingBoxAttachment::rtti)) {
+      auto &box = *static_cast<::spine::BoundingBoxAttachment *>(attachment);
+      xy.resize(box.getWorldVerticesLength());
+      box.computeWorldVertices(skeleton, slot, 0, xy.size(), xy.data(), 0, 2);
+      out.loop(xy, xy.size() / 2, BOX_RGBA);
+    }
+  }
+}
+
+void draw_flat(scene::Scene &scene, const scene::Entity e,
+               const AssetPreviewChoice &choice, const f32 world_per_pixel,
+               r2d::DebugLines &lines) {
+  SpineInstance *const instance = shown(scene, e);
+  const scene::WorldTransform2D *const node =
+      scene.registry().try_get<scene::WorldTransform2D>(e);
+  if (instance == nullptr || node == nullptr)
+    return;
+  const Overlaid out{.world = node->world, .lines = lines};
+  ::spine::Skeleton &skeleton = *instance->skeleton();
+  draw_attachments(skeleton, choice, out);
+  if (choice.draws(OVERLAY_BONES))
+    draw_bones(skeleton, out, world_per_pixel);
+}
+
 } // namespace
 
 AssetPreviewKind asset_preview_kind(SpineSystem &system) {
@@ -185,6 +304,7 @@ AssetPreviewKind asset_preview_kind(SpineSystem &system) {
       [&system](scene::Scene &scene, const scene::Entity e,
                 AssetPreviewState &out) { describe(system, scene, e, out); });
   kind.apply = AssetPreviewKind::Apply(apply);
+  kind.draw_flat = AssetPreviewKind::DrawFlat(draw_flat);
   return kind;
 }
 

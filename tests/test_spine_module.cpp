@@ -471,4 +471,63 @@ TEST_CASE("spine: an asset preview draws its skeleton's pages while the game "
   h.engine->on_tick(h.platform, 1.0 / 60.0);
   nx::vfs::unmount(fixture);
 }
+
+TEST_CASE("spine: an asset preview offers its skeleton's bones, regions, "
+          "meshes and boxes, and draws those chosen over it") {
+  NX_REQUIRE_FIXTURE();
+  Harness h;
+  if (!h.ready)
+    SKIP("no usable RHI device");
+  const nx::vfs::MountId fixture = nx::vfs::mount(
+      "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
+  REQUIRE(fixture.valid());
+  AssetPreviews &previews = h.engine->asset_previews();
+  const rt::WindowId window =
+      previews.open({.path = nx::string(BUNDLE), .size = {128.f, 128.f}});
+  REQUIRE(window.valid());
+  AssetPreviewChoice still;
+  still.paused = true;
+  REQUIRE(previews.set(window, BUNDLE, still));
+  const std::optional<AssetPreviews::Description> seen = settled(h, window);
+  REQUIRE(seen.has_value());
+  REQUIRE(seen->state.status == AssetPreviewState::Status::Shown);
+  CHECK(seen->offers ==
+        AssetPreviewOverlays{nx::string("bones"), nx::string("regions"),
+                             nx::string("meshes"), nx::string("boxes")});
+  CHECK(seen->overlays.empty());
+
+  const auto settle = [&] {
+    std::optional<FrameCapture> image;
+    for (u32 frame = 0; frame < 4; ++frame)
+      image = capture(h, window);
+    return image.value_or(FrameCapture{});
+  };
+  const auto differ = [](const FrameCapture &a, const FrameCapture &b) {
+    usize changed = 0;
+    for (usize i = 0; i + 3 < a.pixels.size() && i + 3 < b.pixels.size();
+         i += 4)
+      for (usize c = 0; c < 3; ++c)
+        if (std::abs(nx::cast<int>(a.pixels[i + c]) -
+                     nx::cast<int>(b.pixels[i + c])) > 40) {
+          ++changed;
+          break;
+        }
+    return changed;
+  };
+  const FrameCapture bare = settle();
+  CHECK(differ(bare, settle()) == 0u);
+  for (const nx::string_view overlay : {"bones", "regions", "meshes"}) {
+    AssetPreviewChoice drawn = still;
+    drawn.overlays.push_back(nx::string(overlay));
+    REQUIRE(previews.set(window, BUNDLE, drawn));
+    CHECK(previews.describe(window)->overlays ==
+          AssetPreviewOverlays{nx::string(overlay)});
+    CHECK(differ(bare, settle()) > 30u);
+  }
+  REQUIRE(previews.set(window, BUNDLE, still));
+  CHECK(differ(bare, settle()) == 0u);
+  REQUIRE(previews.close(window));
+  h.engine->on_tick(h.platform, 1.0 / 60.0);
+  nx::vfs::unmount(fixture);
+}
 #endif
