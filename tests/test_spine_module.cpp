@@ -15,6 +15,7 @@
 #include <spine/AnimationState.h>
 
 #include <chrono>
+#include <cmath>
 #include <optional>
 
 namespace gfx = nx::gfx;
@@ -351,6 +352,82 @@ TEST_CASE("spine: an asset preview lists spineboy's animations and skins and "
   REQUIRE(seen.has_value());
   CHECK(seen->state.status == AssetPreviewState::Status::Failed);
   CHECK(!seen->state.error.empty());
+  REQUIRE(previews.close(window));
+  h.engine->on_tick(h.platform, 1.0 / 60.0);
+  nx::vfs::unmount(fixture);
+}
+
+TEST_CASE("spine: an asset preview marks its animation's events, tells them "
+          "as they fire, and pauses and seeks") {
+  NX_REQUIRE_FIXTURE();
+  Harness h;
+  if (!h.ready)
+    SKIP("no usable RHI device");
+  const nx::vfs::MountId fixture = nx::vfs::mount(
+      "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
+  REQUIRE(fixture.valid());
+  AssetPreviews &previews = h.engine->asset_previews();
+  const rt::WindowId window =
+      previews.open({.path = nx::string(BUNDLE), .size = {64.f, 64.f}});
+  REQUIRE(window.valid());
+  AssetPreviewChoice walk;
+  walk.set(spine2d::PREVIEW_ANIMATION, "walk");
+  REQUIRE(previews.set(window, BUNDLE, walk));
+  std::optional<AssetPreviews::Description> seen = settled(h, window);
+  REQUIRE(seen.has_value());
+  REQUIRE(seen->state.status == AssetPreviewState::Status::Shown);
+  CHECK(seen->state.controls.has(AssetPreviewControl::Pause));
+  CHECK(seen->state.controls.has(AssetPreviewControl::Seek));
+  CHECK(seen->state.logs);
+  REQUIRE(seen->state.duration.has_value());
+  const f32 duration = *seen->state.duration;
+  const nx::vector<AssetPreviewMark> marks = seen->state.marks;
+  REQUIRE(marks.size() == 2u);
+  for (const AssetPreviewMark &mark : marks) {
+    CHECK(mark.name == "footstep");
+    CHECK(mark.time >= 0.f);
+    CHECK(mark.time < duration);
+  }
+  CHECK(marks[0].time < marks[1].time);
+
+  // A loop and a bit: both footsteps fire, numbered in order.
+  for (u32 frame = 0; frame < 75; ++frame)
+    h.engine->on_tick(h.platform, 1.0 / 60.0);
+  seen = previews.describe(window);
+  REQUIRE(seen.has_value());
+  const nx::vector<AssetPreviewHappening> &fired = seen->state.happened;
+  REQUIRE(fired.size() >= 2u);
+  for (usize i = 0; i < fired.size(); ++i) {
+    CHECK(fired[i].number == i + 1u);
+    CHECK(fired[i].name == "footstep");
+    CHECK(fired[i].track == 0u);
+  }
+  CHECK(std::abs(fired[0].time - marks[0].time) < 1e-3f);
+  CHECK(std::abs(fired[1].time - marks[1].time) < 1e-3f);
+
+  // Paused just before the second footstep, it stays there and fires none.
+  AssetPreviewChoice still;
+  still.paused = true;
+  still.seek = marks[1].time - 0.05f;
+  REQUIRE(previews.set(window, BUNDLE, still));
+  for (u32 frame = 0; frame < 30; ++frame)
+    h.engine->on_tick(h.platform, 1.0 / 60.0);
+  seen = previews.describe(window);
+  REQUIRE(seen.has_value());
+  CHECK(std::abs(seen->state.time - (marks[1].time - 0.05f)) < 1e-3f);
+  const usize before = seen->state.happened.size();
+  const u64 last = seen->state.happened.back().number;
+
+  // Played on from there without seeking, the second footstep fires next.
+  AssetPreviewChoice on;
+  REQUIRE(previews.set(window, BUNDLE, on));
+  for (u32 frame = 0; frame < 6; ++frame)
+    h.engine->on_tick(h.platform, 1.0 / 60.0);
+  seen = previews.describe(window);
+  REQUIRE(seen.has_value());
+  REQUIRE(seen->state.happened.size() == before + 1u);
+  CHECK(seen->state.happened.back().number == last + 1u);
+  CHECK(std::abs(seen->state.happened.back().time - marks[1].time) < 1e-3f);
   REQUIRE(previews.close(window));
   h.engine->on_tick(h.platform, 1.0 / 60.0);
   nx::vfs::unmount(fixture);

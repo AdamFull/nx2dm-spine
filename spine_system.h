@@ -116,7 +116,8 @@ public:
                f32 dt);
   usize update(scene::registry_t &registry, f32 dt);
   /// Poses @p registry's skeletons as update() does, for a scene other than
-  /// the game's: their events are dropped, and events() stays update()'s.
+  /// the game's: their events are dropped, but for a SpineEventLog on their
+  /// entity, and events() stays update()'s.
   usize pose(scene::registry_t &registry, const scene::AssetRegistry &assets,
              f32 dt);
 

@@ -241,3 +241,62 @@ TEST_CASE("spine: a clipping attachment removes what it covers") {
   skeleton.getDrawOrder().getAppliedPose()[0]->getAppliedPose().setAttachment(
       nullptr);
 }
+
+TEST_CASE("spine: a track started partway fires only the events after where "
+          "it starts") {
+  const Loaded loaded;
+  NX_REQUIRE_FIXTURE();
+  REQUIRE(loaded.ok());
+
+  scene::registry_t registry = bare_registry();
+  spine2d::SpineSystem system;
+  const scene::Entity e = place(registry, system, loaded.asset);
+  spine2d::SpineInstance &instance = registry.get<spine2d::SpineInstance>(e);
+  REQUIRE(instance.play("walk"));
+  system.update(registry, 0.9f);
+  nx::vector<f32> times;
+  for (const spine2d::SpineEvent &event : system.events())
+    if (event.kind == spine2d::SpineEventKind::Custom)
+      times.push_back(event.time);
+  REQUIRE(times.size() == 2u);
+
+  REQUIRE(instance.play("walk", true, 0, 0.f, 1.f, (times[0] + times[1]) / 2));
+  system.update(registry, 0.001f);
+  CHECK(count_of(system, spine2d::SpineEventKind::Custom) == 0u);
+  system.update(registry, times[1] - times[0]);
+  CHECK(count_of(system, spine2d::SpineEventKind::Custom) == 1u);
+}
+
+TEST_CASE("spine: a skeleton posed outside the game keeps its keyed events "
+          "in its log, the newest of them") {
+  const Loaded loaded;
+  NX_REQUIRE_FIXTURE();
+  REQUIRE(loaded.ok());
+
+  scene::registry_t other = bare_registry();
+  spine2d::SpineSystem system;
+  const scene::Entity logged = place(other, system, loaded.asset);
+  const scene::Entity unlogged = place(other, system, loaded.asset);
+  other.emplace<spine2d::SpineEventLog>(logged);
+  REQUIRE(other.get<spine2d::SpineInstance>(logged).play("walk"));
+  REQUIRE(other.get<spine2d::SpineInstance>(unlogged).play("walk"));
+
+  const scene::AssetRegistry assets;
+  CHECK(system.pose(other, assets, 0.9f) == 2u);
+  const spine2d::SpineEventLog &log = other.get<spine2d::SpineEventLog>(logged);
+  // Its start is not keyed, so only the footsteps are kept.
+  REQUIRE(log.kept.size() == 2u);
+  CHECK(log.fired == 2u);
+  for (const spine2d::SpineEvent &event : log.kept) {
+    CHECK(event.kind == spine2d::SpineEventKind::Custom);
+    CHECK(event.name == "footstep");
+  }
+  CHECK(log.kept[0].time < log.kept[1].time);
+
+  // Two footsteps a one-second loop: well past MOST of them. A step of a
+  // whole loop would land where it was and fire none.
+  for (u32 step = 0; step < 60; ++step)
+    (void)system.pose(other, assets, 0.7f);
+  CHECK(log.kept.size() == spine2d::SpineEventLog::MOST);
+  CHECK(log.fired > spine2d::SpineEventLog::MOST);
+}

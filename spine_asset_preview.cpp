@@ -2,17 +2,22 @@
 
 #if NX_WITH_EDITOR
 #include "core/foundation/math/names.h"
+#include "core/foundation/strings/format.h"
 
 #include "spine/spine_component.h"
 #include "spine/spine_system.h"
 
 #include <spine/Animation.h>
 #include <spine/AnimationState.h>
+#include <spine/Event.h>
+#include <spine/EventData.h>
+#include <spine/EventTimeline.h>
 #include <spine/Skeleton.h>
 #include <spine/SkeletonData.h>
 #include <spine/Skin.h>
 #include <spine/SpineString.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace nxe::spine2d {
@@ -29,6 +34,45 @@ namespace {
   return instance != nullptr && instance->valid() ? instance : nullptr;
 }
 
+void mark_events(::spine::Animation &animation, AssetPreviewState &out) {
+  ::spine::Array<::spine::Timeline *> &timelines = animation.getTimelines();
+  for (usize i = 0; i < timelines.size(); ++i) {
+    if (!timelines[i]->getRTTI().isExactly(::spine::EventTimeline::rtti))
+      continue;
+    ::spine::Array<::spine::Event *> &events =
+        static_cast<::spine::EventTimeline *>(timelines[i])->getEvents();
+    for (usize j = 0; j < events.size(); ++j)
+      out.marks.push_back({.name = text(events[j]->getData().getName()),
+                           .time = events[j]->getTime()});
+  }
+  std::stable_sort(out.marks.begin(), out.marks.end(),
+                   [](const AssetPreviewMark &a, const AssetPreviewMark &b) {
+                     return a.time < b.time;
+                   });
+}
+
+void tell_happened(const SpineEventLog &log, AssetPreviewState &out) {
+  out.logs = true;
+  u64 number = log.fired - log.kept.size();
+  for (const SpineEvent &event : log.kept) {
+    AssetPreviewHappening happening{.number = ++number,
+                                    .name = event.name,
+                                    .time = event.time,
+                                    .track = event.track};
+    if (event.int_value != 0)
+      happening.fields.push_back({.name = nx::string("int"),
+                                  .value = nx::format("{}", event.int_value)});
+    if (event.float_value != 0.f)
+      happening.fields.push_back(
+          {.name = nx::string("float"),
+           .value = nx::format("{}", event.float_value)});
+    if (!event.string_value.empty())
+      happening.fields.push_back(
+          {.name = nx::string("string"), .value = event.string_value});
+    out.happened.push_back(std::move(happening));
+  }
+}
+
 void describe(const SpineSystem &system, scene::Scene &scene,
               const scene::Entity e, AssetPreviewState &out) {
   const SpineComponent *const component =
@@ -43,7 +87,11 @@ void describe(const SpineSystem &system, scene::Scene &scene,
     return;
   }
   out.status = AssetPreviewState::Status::Shown;
-  out.controls = AssetPreviewControl::Loop | AssetPreviewControl::Speed;
+  out.controls = AssetPreviewControl::Loop | AssetPreviewControl::Speed |
+                 AssetPreviewControl::Pause | AssetPreviewControl::Seek;
+  if (const SpineEventLog *const log =
+          scene.registry().try_get<SpineEventLog>(e))
+    tell_happened(*log, out);
   ::spine::Skeleton &skeleton = *instance->skeleton();
   ::spine::SkeletonData &data = skeleton.getData();
   ::spine::TrackEntry *const playing = instance->animation()->getTrack(0);
@@ -77,6 +125,7 @@ void describe(const SpineSystem &system, scene::Scene &scene,
   }
 
   if (playing != nullptr) {
+    mark_events(playing->getAnimation(), out);
     const f32 duration = playing->getAnimation().getDuration();
     const f32 time = playing->getTrackTime();
     out.duration = duration;
@@ -108,7 +157,16 @@ void apply(scene::Scene &scene, const scene::Entity e,
     animation = text(data.getAnimations()[0]->getName());
   if (animation.empty())
     return;
-  (void)instance->play(animation.view(), choice.loop, 0, 0.f, choice.speed);
+  const f32 speed = choice.paused ? 0.f : choice.speed;
+  ::spine::TrackEntry *const playing = instance->animation()->getTrack(0);
+  if (!choice.seek.has_value() && playing != nullptr &&
+      text(playing->getAnimation().getName()) == animation) {
+    playing->setLoop(choice.loop);
+    playing->setTimeScale(nx::max(speed, 0.f));
+    return;
+  }
+  (void)instance->play(animation.view(), choice.loop, 0, 0.f, speed,
+                       choice.seek.value_or(0.f));
 }
 
 } // namespace
@@ -119,6 +177,7 @@ AssetPreviewKind asset_preview_kind(SpineSystem &system) {
   kind.spawn = AssetPreviewKind::Spawn(
       [&system](scene::Scene &scene, const nx::string_view path) {
         const scene::Entity e = scene.create_node("spine preview");
+        scene.registry().emplace<SpineEventLog>(e);
         (void)system.request(scene.registry(), e, path);
         return e;
       });

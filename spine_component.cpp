@@ -156,8 +156,11 @@ bool SpineInstance::play(const nx::string_view name, const bool loop,
   if (mix_duration >= 0.f)
     entry.setMixDuration(mix_duration);
   entry.setTimeScale(nx::max(speed, 0.f));
-  if (start_time > 0.f)
+  if (start_time > 0.f) {
     entry.setTrackTime(start_time);
+    // Else the first update fires every event before where it starts.
+    entry.setAnimationLast(entry.getAnimationTime());
+  }
   return true;
 }
 
@@ -253,6 +256,18 @@ bool SpineInstance::set_skin(const nx::string_view name) {
   m_skeleton->setSkin(skin);
   m_skeleton->setupPoseSlots();
   return true;
+}
+
+void SpineEventLog::keep(const std::span<const SpineEvent> events) {
+  for (const SpineEvent &event : events) {
+    if (event.kind != SpineEventKind::Custom)
+      continue;
+    kept.push_back(event);
+    ++fired;
+  }
+  if (kept.size() > MOST)
+    kept.erase(kept.begin(),
+               kept.begin() + nx::cast<std::ptrdiff_t>(kept.size() - MOST));
 }
 
 std::span<const SpineEvent> SpineInstance::events() const noexcept {

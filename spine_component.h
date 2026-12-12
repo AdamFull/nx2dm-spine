@@ -35,6 +35,17 @@ struct SpineEvent {
   f32 time = 0.f;
 };
 
+/// The keyed (Custom) events a skeleton posed outside the game fired, newest
+/// last, for a viewer: SpineSystem::pose keeps the last MOST of them.
+struct SpineEventLog {
+  static constexpr usize MOST = 64;
+  nx::vector<SpineEvent> kept;
+  /// How many it has kept in all.
+  u64 fired = 0;
+
+  void keep(std::span<const SpineEvent> events);
+};
+
 struct SpineComponent {
   SkeletonAsset asset;
   /// Non-empty for assets owned by SpineSystem's path cache. Direct handles

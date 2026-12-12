@@ -189,6 +189,7 @@ void SpineSystem::pick_within(const scene::registry_t &registry,
 void SpineSystem::register_components(scene::registry_t &registry) {
   registry.register_component<SpineComponent>({.name = "SpineComponent"});
   registry.register_component<SpineInstance>({.name = "SpineInstance"});
+  registry.register_component<SpineEventLog>({.name = "SpineEventLog"});
 }
 
 SpineInstance &SpineSystem::attach(scene::registry_t &registry,
@@ -492,8 +493,12 @@ usize SpineSystem::pose(scene::registry_t &registry,
                         const scene::AssetRegistry &assets, const f32 dt) {
   NX_PROFILE_ZONE("spine::pose");
   const usize posed = pose_all(registry, assets, dt);
-  for (SpineInstance *const instance : m_posed)
+  for (SpineInstance *const instance : m_posed) {
+    if (SpineEventLog *const log =
+            registry.try_get<SpineEventLog>(instance->entity()))
+      log->keep(instance->events());
     instance->clear_events();
+  }
   return posed;
 }
 
