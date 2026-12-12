@@ -190,6 +190,7 @@ void SpineSystem::register_components(scene::registry_t &registry) {
   registry.register_component<SpineComponent>({.name = "SpineComponent"});
   registry.register_component<SpineInstance>({.name = "SpineInstance"});
   registry.register_component<SpineEventLog>({.name = "SpineEventLog"});
+  registry.register_component<SpinePreviewMix>({.name = "SpinePreviewMix"});
 }
 
 SpineInstance &SpineSystem::attach(scene::registry_t &registry,

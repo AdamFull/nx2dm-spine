@@ -13,6 +13,9 @@
 #include "spine/spine_module.h"
 
 #include <spine/AnimationState.h>
+#include <spine/SkeletonData.h>
+#include <spine/Skin.h>
+#include <spine/SlotData.h>
 
 #include <chrono>
 #include <cmath>
@@ -76,6 +79,28 @@ struct Harness {
   return false;
 }
 
+/// @p state's setting named @p name; null for none.
+[[nodiscard]] const AssetPreviewSetting *
+setting_named(const AssetPreviewState &state, const nx::string_view name) {
+  for (const AssetPreviewSetting &setting : state.settings)
+    if (setting.name == name)
+      return &setting;
+  return nullptr;
+}
+
+/// The pixels of @p a and @p b that differ by more than a little.
+[[nodiscard]] usize differ(const FrameCapture &a, const FrameCapture &b) {
+  usize changed = 0;
+  for (usize i = 0; i + 3 < a.pixels.size() && i + 3 < b.pixels.size(); i += 4)
+    for (usize c = 0; c < 3; ++c)
+      if (std::abs(nx::cast<int>(a.pixels[i + c]) -
+                   nx::cast<int>(b.pixels[i + c])) > 40) {
+        ++changed;
+        break;
+      }
+  return changed;
+}
+
 /// What @p window's preview shows once its asset is no longer loading.
 [[nodiscard]] std::optional<AssetPreviews::Description>
 settled(Harness &h, const rt::WindowId window) {
@@ -120,6 +145,15 @@ settled(Harness &h, const rt::WindowId window) {
     nx::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   return std::nullopt;
+}
+
+/// @p window's frame once a few more have drawn the same.
+[[nodiscard]] FrameCapture settled_capture(Harness &h,
+                                           const rt::WindowId window) {
+  std::optional<FrameCapture> image;
+  for (u32 frame = 0; frame < 4; ++frame)
+    image = capture(h, window);
+  return image.value_or(FrameCapture{});
 }
 
 /// Pixels of @p image that are not the clear colour.
@@ -327,7 +361,9 @@ TEST_CASE("spine: an asset preview lists spineboy's animations and skins and "
     CHECK(lists(*animations, name));
   CHECK(animations->value == "jump");
   CHECK(lists(*skins, "default"));
-  CHECK(skins->value == "default");
+  CHECK(skins->several);
+  CHECK(skins->chosen ==
+        nx::small_vector<nx::string, 2>{nx::string("default")});
   CHECK(!seen->loop);
   REQUIRE(seen->state.duration.has_value());
   CHECK(*seen->state.duration > 0.f);
@@ -496,24 +532,7 @@ TEST_CASE("spine: an asset preview offers its skeleton's bones, regions, "
                              nx::string("meshes"), nx::string("boxes")});
   CHECK(seen->overlays.empty());
 
-  const auto settle = [&] {
-    std::optional<FrameCapture> image;
-    for (u32 frame = 0; frame < 4; ++frame)
-      image = capture(h, window);
-    return image.value_or(FrameCapture{});
-  };
-  const auto differ = [](const FrameCapture &a, const FrameCapture &b) {
-    usize changed = 0;
-    for (usize i = 0; i + 3 < a.pixels.size() && i + 3 < b.pixels.size();
-         i += 4)
-      for (usize c = 0; c < 3; ++c)
-        if (std::abs(nx::cast<int>(a.pixels[i + c]) -
-                     nx::cast<int>(b.pixels[i + c])) > 40) {
-          ++changed;
-          break;
-        }
-    return changed;
-  };
+  const auto settle = [&] { return settled_capture(h, window); };
   const FrameCapture bare = settle();
   CHECK(differ(bare, settle()) == 0u);
   for (const nx::string_view overlay : {"bones", "regions", "meshes"}) {
@@ -526,6 +545,129 @@ TEST_CASE("spine: an asset preview offers its skeleton's bones, regions, "
   }
   REQUIRE(previews.set(window, BUNDLE, still));
   CHECK(differ(bare, settle()) == 0u);
+  REQUIRE(previews.close(window));
+  h.engine->on_tick(h.platform, 1.0 / 60.0);
+  nx::vfs::unmount(fixture);
+}
+
+TEST_CASE("spine: an asset preview plays tracks over its first, mixes what "
+          "it changes to, and wears skins combined") {
+  NX_REQUIRE_FIXTURE();
+  Harness h;
+  if (!h.ready)
+    SKIP("no usable RHI device");
+  spine2d::SpineSystem *const system = spine2d::system(*h.engine);
+  REQUIRE(system != nullptr);
+  const nx::vfs::MountId fixture = nx::vfs::mount(
+      "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
+  REQUIRE(fixture.valid());
+  AssetPreviews &previews = h.engine->asset_previews();
+  const rt::WindowId window =
+      previews.open({.path = nx::string(BUNDLE), .size = {128.f, 128.f}});
+  REQUIRE(window.valid());
+  AssetPreviewChoice still;
+  still.set(spine2d::PREVIEW_ANIMATION, "walk");
+  still.paused = true;
+  still.seek = 0.3f;
+  REQUIRE(previews.set(window, BUNDLE, still));
+  std::optional<AssetPreviews::Description> seen = settled(h, window);
+  REQUIRE(seen.has_value());
+  REQUIRE(seen->state.status == AssetPreviewState::Status::Shown);
+  const AssetPreviewList *track = list_named(seen->state, "track 1");
+  REQUIRE(track != nullptr);
+  REQUIRE(!track->values.empty());
+  CHECK(track->values[0].empty());
+  CHECK(lists(*track, "aim"));
+  CHECK(track->value.empty());
+  CHECK(list_named(seen->state, "track 2") == nullptr);
+  CHECK(setting_named(seen->state, "track 1 alpha") == nullptr);
+  const AssetPreviewSetting *mix =
+      setting_named(seen->state, spine2d::PREVIEW_MIX);
+  REQUIRE(mix != nullptr);
+  CHECK(mix->hi > 0.f);
+  const FrameCapture walking = settled_capture(h, window);
+
+  // Aiming over walking, at most of its weight, once and mixed into.
+  AssetPreviewChoice both = still;
+  both.set("track 1", "aim");
+  both.set_setting("track 1 alpha", 0.75f);
+  both.set_setting("track 1 loop", 0.f);
+  both.set_setting(spine2d::PREVIEW_MIX, 0.25f);
+  REQUIRE(previews.set(window, BUNDLE, both));
+  CHECK(differ(walking, settled_capture(h, window)) > 30u);
+  seen = previews.describe(window);
+  REQUIRE(seen.has_value());
+  track = list_named(seen->state, "track 1");
+  REQUIRE(track != nullptr);
+  CHECK(track->value == "aim");
+  CHECK(list_named(seen->state, spine2d::PREVIEW_ANIMATION)->value == "walk");
+  CHECK(list_named(seen->state, "track 2") != nullptr);
+  const AssetPreviewSetting *alpha =
+      setting_named(seen->state, "track 1 alpha");
+  REQUIRE(alpha != nullptr);
+  CHECK(alpha->value == nxtest::Approx(0.75f));
+  const AssetPreviewSetting *loop = setting_named(seen->state, "track 1 loop");
+  REQUIRE(loop != nullptr);
+  CHECK(loop->toggle);
+  CHECK(loop->value == 0.f);
+  mix = setting_named(seen->state, spine2d::PREVIEW_MIX);
+  REQUIRE(mix != nullptr);
+  CHECK(mix->value == nxtest::Approx(0.25f));
+
+  // None on the track takes it away.
+  AssetPreviewChoice alone = both;
+  alone.set("track 1", "");
+  REQUIRE(previews.set(window, BUNDLE, alone));
+  CHECK(differ(walking, settled_capture(h, window)) == 0u);
+  seen = previews.describe(window);
+  REQUIRE(seen.has_value());
+  CHECK(list_named(seen->state, "track 1")->value.empty());
+  CHECK(list_named(seen->state, "track 2") == nullptr);
+
+  // Spineboy wears one skin, so two are made: one puts the gun where his
+  // head is, the other his head where the gun is.
+  ::spine::SkeletonData &data = *system->load(BUNDLE).data();
+  ::spine::Skin &own = *data.getDefaultSkin();
+  const usize head = nx::cast<usize>(data.findSlot("head")->getIndex());
+  const usize gun = nx::cast<usize>(data.findSlot("gun")->getIndex());
+  ::spine::Attachment *const head_image = own.getAttachment(head, "head");
+  ::spine::Attachment *const gun_image = own.getAttachment(gun, "gun");
+  REQUIRE(head_image != nullptr);
+  REQUIRE(gun_image != nullptr);
+  auto *const gunhead = new ::spine::Skin("gunhead");
+  gunhead->setAttachment(head, "head", gun_image);
+  auto *const headgun = new ::spine::Skin("headgun");
+  headgun->setAttachment(gun, "gun", head_image);
+  data.getSkins().add(gunhead);
+  data.getSkins().add(headgun);
+
+  const auto wear = [&](std::initializer_list<nx::string> skins) {
+    AssetPreviewChoice worn = alone;
+    worn.set(spine2d::PREVIEW_SKIN,
+             std::span<const nx::string>(skins.begin(), skins.size()));
+    CHECK(previews.set(window, BUNDLE, worn));
+    return settled_capture(h, window);
+  };
+  const FrameCapture first = wear({nx::string("gunhead")});
+  const FrameCapture second = wear({nx::string("headgun")});
+  const FrameCapture combined =
+      wear({nx::string("gunhead"), nx::string("headgun")});
+  CHECK(differ(walking, first) > 30u);
+  CHECK(differ(first, combined) > 30u);
+  CHECK(differ(second, combined) > 30u);
+  seen = previews.describe(window);
+  REQUIRE(seen.has_value());
+  const AssetPreviewList *const skins =
+      list_named(seen->state, spine2d::PREVIEW_SKIN);
+  REQUIRE(skins != nullptr);
+  CHECK(lists(*skins, "headgun"));
+  CHECK(skins->chosen == nx::small_vector<nx::string, 2>{
+                             nx::string("gunhead"), nx::string("headgun")});
+  // A skin it does not have changes nothing.
+  (void)wear({nx::string("gunhead"), nx::string("nobody")});
+  seen = previews.describe(window);
+  REQUIRE(seen.has_value());
+  CHECK(list_named(seen->state, spine2d::PREVIEW_SKIN)->chosen.size() == 2u);
   REQUIRE(previews.close(window));
   h.engine->on_tick(h.platform, 1.0 / 60.0);
   nx::vfs::unmount(fixture);

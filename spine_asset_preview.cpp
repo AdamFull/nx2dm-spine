@@ -12,6 +12,7 @@
 
 #include <spine/Animation.h>
 #include <spine/AnimationState.h>
+#include <spine/AnimationStateData.h>
 #include <spine/Bone.h>
 #include <spine/BoneData.h>
 #include <spine/BonePose.h>
@@ -30,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace nxe::spine2d {
 
@@ -47,6 +49,12 @@ constexpr u32 MESH_EDGE_RGBA = 0x80d070ffu;
 constexpr u32 BOX_RGBA = 0xff80ff60u;
 /// How many pixels across a bone's joint is drawn.
 constexpr f32 JOINT_PIXELS = 4.f;
+constexpr f32 MOST_MIX = 2.f;
+
+[[nodiscard]] nx::string track_list(const usize track) {
+  return track == 0 ? nx::string(PREVIEW_ANIMATION)
+                    : nx::format("track {}", track);
+}
 
 [[nodiscard]] nx::string text(const ::spine::String &name) {
   return nx::string(
@@ -121,24 +129,47 @@ void describe(const SpineSystem &system, scene::Scene &scene,
     tell_happened(*log, out);
   ::spine::Skeleton &skeleton = *instance->skeleton();
   ::spine::SkeletonData &data = skeleton.getData();
-  ::spine::TrackEntry *const playing = instance->animation()->getTrack(0);
+  ::spine::AnimationState &state = *instance->animation();
+  ::spine::TrackEntry *const playing = state.getTrack(0);
 
-  AssetPreviewList animations{.name = nx::string(PREVIEW_ANIMATION)};
   ::spine::Array<::spine::Animation *> &all = data.getAnimations();
-  for (usize i = 0; i < all.size(); ++i)
-    animations.values.push_back(text(all[i]->getName()));
-  if (playing != nullptr)
-    animations.value = text(playing->getAnimation().getName());
-  out.lists.push_back(std::move(animations));
+  const SpinePreviewMix *const mix =
+      scene.registry().try_get<SpinePreviewMix>(e);
+  out.settings.push_back({.name = nx::string(PREVIEW_MIX),
+                          .hi = MOST_MIX,
+                          .value = mix != nullptr && mix->seconds.has_value()
+                                       ? *mix->seconds
+                                       : state.getData().getDefaultMix()});
+  for (usize track = 0; track < PREVIEW_TRACKS; ++track) {
+    ::spine::TrackEntry *const entry = state.getTrack(track);
+    AssetPreviewList animations{.name = track_list(track)};
+    if (track > 0)
+      animations.values.push_back(nx::string());
+    for (usize i = 0; i < all.size(); ++i)
+      animations.values.push_back(text(all[i]->getName()));
+    if (entry != nullptr)
+      animations.value = text(entry->getAnimation().getName());
+    out.lists.push_back(std::move(animations));
+    if (entry == nullptr)
+      break;
+    if (track == 0)
+      continue;
+    out.settings.push_back({.name = nx::format("{} alpha", track_list(track)),
+                            .value = entry->getAlpha()});
+    out.settings.push_back({.name = nx::format("{} loop", track_list(track)),
+                            .value = entry->getLoop() ? 1.f : 0.f,
+                            .toggle = true});
+  }
 
-  AssetPreviewList skins{.name = nx::string(PREVIEW_SKIN)};
+  AssetPreviewList skins{.name = nx::string(PREVIEW_SKIN), .several = true};
   ::spine::Array<::spine::Skin *> &each = data.getSkins();
   for (usize i = 0; i < each.size(); ++i)
     skins.values.push_back(text(each[i]->getName()));
-  if (::spine::Skin *const skin = skeleton.getSkin())
-    skins.value = text(skin->getName());
-  else if (::spine::Skin *const fallback = data.getDefaultSkin())
-    skins.value = text(fallback->getName());
+  for (const nx::string &worn : instance->skins())
+    skins.chosen.push_back(worn);
+  if (skins.chosen.empty())
+    if (::spine::Skin *const fallback = data.getDefaultSkin())
+      skins.chosen.push_back(text(fallback->getName()));
   out.lists.push_back(std::move(skins));
 
   f32 x = 0.f;
@@ -162,38 +193,90 @@ void describe(const SpineSystem &system, scene::Scene &scene,
   }
 }
 
+/// What @p track plays as @p choice asks: its chosen animation, else what
+/// it plays now, else for the first track the skeleton's first; empty for
+/// none.
+[[nodiscard]] nx::string chosen_animation(const SpineInstance &instance,
+                                          const AssetPreviewChoice &choice,
+                                          const usize track) {
+  if (const std::optional<nx::string_view> chosen =
+          choice.value(track_list(track).view());
+      chosen.has_value() && (track > 0 || !chosen->empty()))
+    return nx::string(*chosen);
+  if (::spine::TrackEntry *const playing =
+          instance.animation()->getTrack(track))
+    return text(playing->getAnimation().getName());
+  ::spine::SkeletonData &data = instance.skeleton()->getData();
+  if (track == 0 && data.getAnimations().size() > 0)
+    return text(data.getAnimations()[0]->getName());
+  return {};
+}
+
+/// Plays what @p choice asks of @p track; whether it stopped what played.
+bool apply_track(SpineInstance &instance, const AssetPreviewChoice &choice,
+                 const usize track, const std::optional<f32> mix) {
+  const nx::string animation = chosen_animation(instance, choice, track);
+  ::spine::AnimationState &state = *instance.animation();
+  if (animation.empty()) {
+    if (state.getTrack(track) == nullptr)
+      return false;
+    instance.stop(track);
+    return true;
+  }
+  const nx::string named = track_list(track);
+  const bool loop =
+      track == 0
+          ? choice.loop
+          : choice.setting(nx::format("{} loop", named).view()).value_or(1.f) >=
+                0.5f;
+  const f32 alpha = std::clamp(
+      choice.setting(nx::format("{} alpha", named).view()).value_or(1.f), 0.f,
+      1.f);
+  const f32 speed = nx::max(choice.paused ? 0.f : choice.speed, 0.f);
+  ::spine::TrackEntry *playing = state.getTrack(track);
+  if (choice.seek.has_value() || playing == nullptr ||
+      text(playing->getAnimation().getName()) != animation) {
+    if (!instance.play(animation.view(), loop, track,
+                       choice.seek.has_value() ? 0.f : mix.value_or(-1.f),
+                       speed, choice.seek.value_or(0.f)))
+      return false;
+    playing = state.getTrack(track);
+  }
+  playing->setLoop(loop);
+  playing->setTimeScale(speed);
+  playing->setAlpha(alpha);
+  return false;
+}
+
 void apply(scene::Scene &scene, const scene::Entity e,
            const AssetPreviewChoice &choice) {
   SpineInstance *const instance = shown(scene, e);
   if (instance == nullptr)
     return;
-  if (const std::optional<nx::string_view> skin = choice.value(PREVIEW_SKIN);
-      skin.has_value() && !skin->empty())
-    (void)instance->set_skin(*skin);
-
-  ::spine::SkeletonData &data = instance->skeleton()->getData();
-  nx::string animation;
-  if (const std::optional<nx::string_view> chosen =
-          choice.value(PREVIEW_ANIMATION);
-      chosen.has_value() && !chosen->empty())
-    animation = nx::string(*chosen);
-  else if (::spine::TrackEntry *const playing =
-               instance->animation()->getTrack(0))
-    animation = text(playing->getAnimation().getName());
-  else if (data.getAnimations().size() > 0)
-    animation = text(data.getAnimations()[0]->getName());
-  if (animation.empty())
-    return;
-  const f32 speed = choice.paused ? 0.f : choice.speed;
-  ::spine::TrackEntry *const playing = instance->animation()->getTrack(0);
-  if (!choice.seek.has_value() && playing != nullptr &&
-      text(playing->getAnimation().getName()) == animation) {
-    playing->setLoop(choice.loop);
-    playing->setTimeScale(nx::max(speed, 0.f));
-    return;
+  if (const nx::small_vector<nx::string, 1> *const skins =
+          choice.several(PREVIEW_SKIN))
+    (void)instance->set_skins({skins->data(), skins->size()});
+  SpinePreviewMix *mix = scene.registry().try_get<SpinePreviewMix>(e);
+  if (mix == nullptr)
+    mix = scene.registry().try_emplace_or_replace<SpinePreviewMix>(e);
+  if (const std::optional<f32> seconds = choice.setting(PREVIEW_MIX))
+    mix->seconds = std::clamp(*seconds, 0.f, MOST_MIX);
+  // A track plays only over one that plays below it.
+  bool below = true;
+  bool stopped = false;
+  for (usize track = 0; track < PREVIEW_TRACKS; ++track) {
+    ::spine::AnimationState &state = *instance->animation();
+    if (!below) {
+      stopped = stopped || state.getTrack(track) != nullptr;
+      instance->stop(track);
+      continue;
+    }
+    stopped = apply_track(*instance, choice, track, mix->seconds) || stopped;
+    below = state.getTrack(track) != nullptr;
   }
-  (void)instance->play(animation.view(), choice.loop, 0, 0.f, speed,
-                       choice.seek.value_or(0.f));
+  // Else what a stopped track posed stays where it left it.
+  if (stopped)
+    instance->skeleton()->setupPose();
 }
 
 struct Overlaid {

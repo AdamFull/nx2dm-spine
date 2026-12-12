@@ -6,11 +6,13 @@
 
 #include "core/foundation/math/names.h"
 
+#include <optional>
 #include <span>
 
 namespace spine {
 class Skeleton;
 class AnimationState;
+class Skin;
 }
 
 namespace nxe::spine2d {
@@ -46,6 +48,13 @@ struct SpineEventLog {
   void keep(std::span<const SpineEvent> events);
 };
 
+/// The seconds a skeleton an editor previews mixes an animation from the
+/// one before it on its track, which the preview's choice sets; the
+/// skeleton's own mixes until it does.
+struct SpinePreviewMix {
+  std::optional<f32> seconds;
+};
+
 struct SpineComponent {
   SkeletonAsset asset;
   /// Non-empty for assets owned by SpineSystem's path cache. Direct handles
@@ -63,6 +72,7 @@ class SpineEventSink;
 struct SpineInstanceObjectDeleter {
   void operator()(::spine::Skeleton *skeleton) const noexcept;
   void operator()(::spine::AnimationState *animation) const noexcept;
+  void operator()(::spine::Skin *skin) const noexcept;
 };
 struct SpineEventSinkDeleter {
   void operator()(SpineEventSink *sink) const noexcept;
@@ -113,6 +123,13 @@ public:
                                         f32 &duration) const;
 
   bool set_skin(nx::string_view name);
+  /// Wears @p names' skins combined, the default skin alone for none; false,
+  /// changing nothing, when the skeleton has no skin of one of them.
+  bool set_skins(std::span<const nx::string> names);
+  /// The skins it wears, as set_skins was given them.
+  [[nodiscard]] std::span<const nx::string> skins() const noexcept {
+    return {m_skins.data(), m_skins.size()};
+  }
 
   [[nodiscard]] std::span<const SpineEvent> events() const noexcept;
   void take_events(nx::vector<SpineEvent> &out);
@@ -122,6 +139,9 @@ private:
   void reset() noexcept;
 
   SkeletonAsset m_asset;
+  /// The skin it wears when it wears several, which outlives the skeleton.
+  nx::unique_ptr<::spine::Skin, detail::SpineInstanceObjectDeleter> m_combined;
+  nx::small_vector<nx::string, 2> m_skins;
   nx::unique_ptr<::spine::Skeleton, detail::SpineInstanceObjectDeleter>
       m_skeleton;
   nx::unique_ptr<::spine::AnimationState, detail::SpineInstanceObjectDeleter>

@@ -95,6 +95,11 @@ void SpineInstanceObjectDeleter::operator()(
   delete animation;
 }
 
+void SpineInstanceObjectDeleter::operator()(
+    ::spine::Skin *const skin) const noexcept {
+  delete skin;
+}
+
 void SpineEventSinkDeleter::operator()(
     SpineEventSink *const sink) const noexcept {
   nx::release(sink);
@@ -121,6 +126,8 @@ SpineInstance::~SpineInstance() { reset(); }
 
 SpineInstance::SpineInstance(SpineInstance &&other) noexcept
     : m_asset(std::move(other.m_asset)),
+      m_combined(std::move(other.m_combined)),
+      m_skins(std::move(other.m_skins)),
       m_skeleton(std::move(other.m_skeleton)),
       m_animation(std::move(other.m_animation)),
       m_sink(std::move(other.m_sink)), m_entity(other.m_entity) {}
@@ -129,6 +136,8 @@ SpineInstance &SpineInstance::operator=(SpineInstance &&other) noexcept {
   if (this != &other) {
     reset();
     m_asset = std::move(other.m_asset);
+    m_combined = std::move(other.m_combined);
+    m_skins = std::move(other.m_skins);
     m_skeleton = std::move(other.m_skeleton);
     m_animation = std::move(other.m_animation);
     m_sink = std::move(other.m_sink);
@@ -140,6 +149,8 @@ SpineInstance &SpineInstance::operator=(SpineInstance &&other) noexcept {
 void SpineInstance::reset() noexcept {
   m_animation.reset();
   m_skeleton.reset();
+  m_combined.reset();
+  m_skins.clear();
   m_sink.reset();
 }
 
@@ -173,6 +184,7 @@ bool SpineInstance::rebind(const SkeletonAsset &asset) {
     usize index = 0;
     f32 time = 0.f;
     f32 speed = 1.f;
+    f32 alpha = 1.f;
     bool loop = true;
   };
   nx::vector<Track> tracks;
@@ -188,22 +200,22 @@ bool SpineInstance::rebind(const SkeletonAsset &asset) {
            .index = nx::cast<usize>(entry->getTrackIndex()),
            .time = entry->getTrackTime(),
            .speed = entry->getTimeScale(),
+           .alpha = entry->getAlpha(),
            .loop = entry->getLoop()});
     }
   }
 
-  nx::string skin;
-  if (m_skeleton != nullptr && m_skeleton->getSkin() != nullptr)
-    skin = nx::string(view_of(m_skeleton->getSkin()->getName()));
+  const nx::small_vector<nx::string, 2> skins = m_skins;
 
   SpineInstance fresh(asset, m_entity);
   if (!fresh.valid())
     return false;
-  if (!skin.empty())
-    (void)fresh.set_skin(skin.view());
+  if (!skins.empty())
+    (void)fresh.set_skins({skins.data(), skins.size()});
   for (const Track &track : tracks)
-    (void)fresh.play(track.name.view(), track.loop, track.index, 0.f,
-                     track.speed, track.time);
+    if (fresh.play(track.name.view(), track.loop, track.index, 0.f, track.speed,
+                   track.time))
+      fresh.m_animation->getTrack(track.index)->setAlpha(track.alpha);
   *this = std::move(fresh);
   return true;
 }
@@ -248,13 +260,33 @@ void SpineInstance::stop(const usize track) {
 }
 
 bool SpineInstance::set_skin(const nx::string_view name) {
+  const nx::string one(name);
+  return set_skins({&one, 1});
+}
+
+bool SpineInstance::set_skins(const std::span<const nx::string> names) {
   if (m_skeleton == nullptr)
     return false;
-  ::spine::Skin *const skin = m_skeleton->getData().findSkin(owned(name));
-  if (skin == nullptr)
-    return false;
-  m_skeleton->setSkin(skin);
+  nx::small_vector<::spine::Skin *, 2> found;
+  for (const nx::string &name : names) {
+    ::spine::Skin *const skin =
+        m_skeleton->getData().findSkin(owned(name.view()));
+    if (skin == nullptr)
+      return false;
+    found.push_back(skin);
+  }
+  nx::unique_ptr<::spine::Skin, detail::SpineInstanceObjectDeleter> combined;
+  ::spine::Skin *worn = found.empty() ? nullptr : found.front();
+  if (found.size() > 1) {
+    combined.reset(new ::spine::Skin(owned("combined")));
+    for (::spine::Skin *const skin : found)
+      combined->addSkin(*skin);
+    worn = combined.get();
+  }
+  m_skeleton->setSkin(worn);
   m_skeleton->setupPoseSlots();
+  m_combined = std::move(combined);
+  m_skins.assign(names.begin(), names.end());
   return true;
 }
 
