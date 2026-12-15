@@ -1,4 +1,5 @@
 #include "framework/nxtest.h"
+#include "rendering/owned_device.h"
 
 #include "fixture.h"
 
@@ -174,7 +175,7 @@ TEST_CASE("spine: a preview scene's skeletons play while the game is paused, "
   NX_REQUIRE_FIXTURE();
   Harness h;
   if (!h.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   spine2d::SpineSystem *const system = spine2d::system(*h.engine);
   REQUIRE(system != nullptr);
 
@@ -223,7 +224,7 @@ TEST_CASE("spine: a skeleton a preview shows stays cached when the game's "
   NX_REQUIRE_FIXTURE();
   Harness h;
   if (!h.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   spine2d::SpineSystem *const system = spine2d::system(*h.engine);
   REQUIRE(system != nullptr);
   const nx::vfs::MountId fixture = nx::vfs::mount(
@@ -255,7 +256,7 @@ TEST_CASE("spine: a requested skeleton loads off the frame and attaches when "
   NX_REQUIRE_FIXTURE();
   Harness h;
   if (!h.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   spine2d::SpineSystem *const system = spine2d::system(*h.engine);
   REQUIRE(system != nullptr);
   const nx::vfs::MountId fixture = nx::vfs::mount(
@@ -296,7 +297,7 @@ TEST_CASE("spine: a window layer bound to a scene draws its skeletons") {
   NX_REQUIRE_FIXTURE();
   Harness h;
   if (!h.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   spine2d::SpineSystem *const system = spine2d::system(*h.engine);
   REQUIRE(system != nullptr);
   const nx::vfs::MountId fixture = nx::vfs::mount(
@@ -333,7 +334,7 @@ TEST_CASE("spine: an asset preview lists spineboy's animations and skins and "
   NX_REQUIRE_FIXTURE();
   Harness h;
   if (!h.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   const nx::vfs::MountId fixture = nx::vfs::mount(
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
@@ -398,7 +399,7 @@ TEST_CASE("spine: an asset preview marks its animation's events, tells them "
   NX_REQUIRE_FIXTURE();
   Harness h;
   if (!h.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   const nx::vfs::MountId fixture = nx::vfs::mount(
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
@@ -474,7 +475,7 @@ TEST_CASE("spine: an asset preview draws its skeleton's pages while the game "
   NX_REQUIRE_FIXTURE();
   Harness h;
   if (!h.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   const nx::vfs::MountId fixture = nx::vfs::mount(
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
@@ -513,7 +514,7 @@ TEST_CASE("spine: an asset preview offers its skeleton's bones, regions, "
   NX_REQUIRE_FIXTURE();
   Harness h;
   if (!h.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   const nx::vfs::MountId fixture = nx::vfs::mount(
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
@@ -570,7 +571,7 @@ TEST_CASE("spine: an asset preview plays tracks over its first, mixes what "
   NX_REQUIRE_FIXTURE();
   Harness h;
   if (!h.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   spine2d::SpineSystem *const system = spine2d::system(*h.engine);
   REQUIRE(system != nullptr);
   const nx::vfs::MountId fixture = nx::vfs::mount(
