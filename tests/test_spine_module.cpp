@@ -6,6 +6,9 @@
 #include "engine/stub_platform.h"
 
 #include "app/engine.h"
+#if NX_WITH_EDITOR
+#include "app/debug/editor_host.h"
+#endif
 #include "app/module_system/module.h"
 #include "core/foundation/threading/thread.h"
 #include "core/foundation/vfs/vfs.h"
@@ -108,7 +111,7 @@ settled(Harness &h, const rt::WindowId window) {
   std::optional<AssetPreviews::Description> seen;
   for (u32 frame = 0; frame < 3000; ++frame) {
     h.engine->on_tick(h.platform, 1.0 / 60.0);
-    seen = h.engine->asset_previews().describe(window);
+    seen = h.engine->editor().asset_previews().describe(window);
     if (!seen.has_value() ||
         seen->state.status != AssetPreviewState::Status::Loading)
       return seen;
@@ -338,7 +341,7 @@ TEST_CASE("spine: an asset preview lists spineboy's animations and skins and "
   const nx::vfs::MountId fixture = nx::vfs::mount(
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
-  AssetPreviews &previews = h.engine->asset_previews();
+  AssetPreviews &previews = h.engine->editor().asset_previews();
   REQUIRE(previews.claim(BUNDLE) != nullptr);
   const rt::WindowId window =
       previews.open({.path = nx::string(BUNDLE), .size = {64.f, 64.f}});
@@ -403,7 +406,7 @@ TEST_CASE("spine: an asset preview marks its animation's events, tells them "
   const nx::vfs::MountId fixture = nx::vfs::mount(
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
-  AssetPreviews &previews = h.engine->asset_previews();
+  AssetPreviews &previews = h.engine->editor().asset_previews();
   const rt::WindowId window =
       previews.open({.path = nx::string(BUNDLE), .size = {64.f, 64.f}});
   REQUIRE(window.valid());
@@ -480,7 +483,7 @@ TEST_CASE("spine: an asset preview draws its skeleton's pages while the game "
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
   h.engine->set_paused(true);
-  AssetPreviews &previews = h.engine->asset_previews();
+  AssetPreviews &previews = h.engine->editor().asset_previews();
   const rt::WindowId window =
       previews.open({.path = nx::string(BUNDLE), .size = {128.f, 128.f}});
   REQUIRE(window.valid());
@@ -518,7 +521,7 @@ TEST_CASE("spine: an asset preview offers its skeleton's bones, regions, "
   const nx::vfs::MountId fixture = nx::vfs::mount(
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
-  AssetPreviews &previews = h.engine->asset_previews();
+  AssetPreviews &previews = h.engine->editor().asset_previews();
   const rt::WindowId window =
       previews.open({.path = nx::string(BUNDLE), .size = {128.f, 128.f}});
   REQUIRE(window.valid());
@@ -577,7 +580,7 @@ TEST_CASE("spine: an asset preview plays tracks over its first, mixes what "
   const nx::vfs::MountId fixture = nx::vfs::mount(
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
-  AssetPreviews &previews = h.engine->asset_previews();
+  AssetPreviews &previews = h.engine->editor().asset_previews();
   const rt::WindowId window =
       previews.open({.path = nx::string(BUNDLE), .size = {128.f, 128.f}});
   REQUIRE(window.valid());
