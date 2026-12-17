@@ -207,13 +207,13 @@ TEST_CASE("spine: a preview scene's skeletons play while the game is paused, "
   const scene::Entity in_game = walking(game);
   const scene::Entity in_preview = walking(preview);
 
-  h.engine->set_paused(true);
+  h.engine->frame_control().set_paused(true);
   for (u32 i = 0; i < 5; ++i)
     h.engine->on_tick(h.platform, 1.0 / 60.0);
   CHECK(track_time(*h.engine->scenes().find(preview), in_preview) > 0.f);
   CHECK(track_time(*h.engine->scenes().find(game), in_game) == 0.f);
 
-  h.engine->set_paused(false);
+  h.engine->frame_control().set_paused(false);
   for (u32 i = 0; i < 5; ++i)
     h.engine->on_tick(h.platform, 1.0 / 60.0);
   CHECK(track_time(*h.engine->scenes().find(game), in_game) > 0.f);
@@ -483,7 +483,7 @@ TEST_CASE("spine: an asset preview draws its skeleton's pages while the game "
   const nx::vfs::MountId fixture = nx::vfs::mount(
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
-  h.engine->set_paused(true);
+  h.engine->frame_control().set_paused(true);
   AssetPreviews &previews = h.engine->editor().asset_previews();
   const rt::WindowId window =
       previews.open({.path = nx::string(BUNDLE), .size = {128.f, 128.f}});
