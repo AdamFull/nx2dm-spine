@@ -197,26 +197,26 @@ TEST_CASE("spine: a preview scene's skeletons play while the game is paused, "
       asset, error));
 
   const auto walking = [&](const scene::SceneId id) {
-    scene::Scene &held = *h.engine->scene(id);
+    scene::Scene &held = *h.engine->scenes().find(id);
     const scene::Entity e = held.create_node("walker");
     REQUIRE(system->attach(held.registry(), e, asset).play("walk"));
     return e;
   };
-  const scene::SceneId game = h.engine->create_scene();
-  const scene::SceneId preview = h.engine->create_preview_scene();
+  const scene::SceneId game = h.engine->scenes().create();
+  const scene::SceneId preview = h.engine->scenes().create_preview();
   const scene::Entity in_game = walking(game);
   const scene::Entity in_preview = walking(preview);
 
   h.engine->set_paused(true);
   for (u32 i = 0; i < 5; ++i)
     h.engine->on_tick(h.platform, 1.0 / 60.0);
-  CHECK(track_time(*h.engine->scene(preview), in_preview) > 0.f);
-  CHECK(track_time(*h.engine->scene(game), in_game) == 0.f);
+  CHECK(track_time(*h.engine->scenes().find(preview), in_preview) > 0.f);
+  CHECK(track_time(*h.engine->scenes().find(game), in_game) == 0.f);
 
   h.engine->set_paused(false);
   for (u32 i = 0; i < 5; ++i)
     h.engine->on_tick(h.platform, 1.0 / 60.0);
-  CHECK(track_time(*h.engine->scene(game), in_game) > 0.f);
+  CHECK(track_time(*h.engine->scenes().find(game), in_game) > 0.f);
 
   asset = spine2d::SkeletonAsset();
   nx::vfs::unmount(fixture);
@@ -234,7 +234,8 @@ TEST_CASE("spine: a skeleton a preview shows stays cached when the game's "
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
 
-  scene::Scene &preview = *h.engine->scene(h.engine->create_preview_scene());
+  scene::Scene &preview =
+      *h.engine->scenes().find(h.engine->scenes().create_preview());
   const scene::Entity shown = preview.create_node("shown");
   nx::string error;
   REQUIRE(system->attach(preview.registry(), shown, BUNDLE, &error) != nullptr);
@@ -307,8 +308,8 @@ TEST_CASE("spine: a window layer bound to a scene draws its skeletons") {
       "/", nx::vfs::make_host_device(nx::fs::path_view(fixture_dir())), 100);
   REQUIRE(fixture.valid());
 
-  const scene::SceneId id = h.engine->create_preview_scene();
-  scene::Scene &preview = *h.engine->scene(id);
+  const scene::SceneId id = h.engine->scenes().create_preview();
+  scene::Scene &preview = *h.engine->scenes().find(id);
   nx::string error;
   REQUIRE(system->attach(preview.registry(), preview.create_node("boy"), BUNDLE,
                          &error) != nullptr);
