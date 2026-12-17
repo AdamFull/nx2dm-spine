@@ -314,9 +314,9 @@ TEST_CASE("spine: a window layer bound to a scene draws its skeletons") {
   REQUIRE(system->attach(preview.registry(), preview.create_node("boy"), BUNDLE,
                          &error) != nullptr);
   const rt::WindowId window =
-      h.engine->open_window({.title = "preview", .width = 64, .height = 64});
+      h.engine->windows().open({.title = "preview", .width = 64, .height = 64});
   REQUIRE(window.valid());
-  REQUIRE(h.engine->set_window_frame(window, WindowFrame::Preview));
+  REQUIRE(h.engine->windows().set_frame(window, WindowFrame::Preview));
   // Spineboy stands about 700 units tall from his feet at the origin.
   REQUIRE(
       h.engine->bind_layer_view(window, PREVIEW_LAYER, id,
@@ -328,7 +328,7 @@ TEST_CASE("spine: a window layer bound to a scene draws its skeletons") {
     seen = drawn(*image);
   }
   CHECK(seen >= 40u);
-  h.engine->close_window(window);
+  h.engine->windows().close(window);
   nx::vfs::unmount(fixture);
 }
 
