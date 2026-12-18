@@ -10,19 +10,13 @@ namespace {
   return false;
 }
 
-[[nodiscard]] bool ends_with(const nx::string_view value,
-                             const nx::string_view suffix) noexcept {
-  return value.size() >= suffix.size() &&
-         value.substr(value.size() - suffix.size()) == suffix;
-}
-
 [[nodiscard]] bool
 valid_descriptor(const SpineDescriptor &descriptor) noexcept {
   return nx::resource_bundle::valid_name(descriptor.skeleton.view()) &&
-         (ends_with(descriptor.skeleton.view(), ".skel") ||
-          ends_with(descriptor.skeleton.view(), ".spine.json")) &&
+         (descriptor.skeleton.view().ends_with(".skel") ||
+          descriptor.skeleton.view().ends_with(".spine.json")) &&
          nx::resource_bundle::valid_name(descriptor.atlas.view()) &&
-         ends_with(descriptor.atlas.view(), ".atlas") &&
+         descriptor.atlas.view().ends_with(".atlas") &&
          descriptor.skeleton != descriptor.atlas;
 }
 
@@ -66,12 +60,12 @@ bool parse_spine_descriptor(const nx::string_view text, SpineDescriptor &out,
     SpineDescriptor decoded{nx::string(skeleton->as_string()),
                             nx::string(atlas->as_string())};
     if (!nx::resource_bundle::valid_name(decoded.skeleton.view()) ||
-        (!ends_with(decoded.skeleton.view(), ".skel") &&
-         !ends_with(decoded.skeleton.view(), ".spine.json")))
+        (!decoded.skeleton.view().ends_with(".skel") &&
+         !decoded.skeleton.view().ends_with(".spine.json")))
       return fail(error,
                   "skeleton must be a safe relative .skel or .spine.json path");
     if (!nx::resource_bundle::valid_name(decoded.atlas.view()) ||
-        !ends_with(decoded.atlas.view(), ".atlas"))
+        !decoded.atlas.view().ends_with(".atlas"))
       return fail(error, "atlas must be a safe relative .atlas path");
     if (decoded.skeleton == decoded.atlas)
       return fail(error, "skeleton and atlas must be different resources");
@@ -136,7 +130,7 @@ bool parse_spine_atlas_pages(const nx::string_view text,
       if (!expect_page)
         continue;
       if (!nx::resource_bundle::valid_name(line) ||
-          (!ends_with(line, ".png") && !ends_with(line, ".hdr")))
+          (!line.ends_with(".png") && !line.ends_with(".hdr")))
         return fail(error,
                     "an atlas page must be a safe relative .png or .hdr path");
       if (pages.size() >= MAX_SPINE_ATLAS_PAGES)

@@ -64,29 +64,6 @@ source_stamp(const std::span<const nx::string> dependencies) noexcept {
                        : r2d::MeshBlend::Normal;
 }
 
-class ContextSpineReader final : public SpineReader {
-public:
-  explicit ContextSpineReader(nx::vfs::AsyncIoContext &context) noexcept
-      : m_context(context) {}
-
-  [[nodiscard]] nx::vfs::FileInfo stat(const nx::string_view path) override {
-    return m_context.stat(path);
-  }
-  [[nodiscard]] std::optional<nx::blob<u8>> read(const nx::string_view path,
-                                                 const u64 max_bytes) override {
-    const nx::vfs::FileInfo info = m_context.stat(path);
-    if (!info.exists || info.is_directory || info.size > max_bytes)
-      return std::nullopt;
-    auto bytes = m_context.read(path, max_bytes);
-    if (!bytes)
-      return std::nullopt;
-    return std::move(bytes.value());
-  }
-
-private:
-  nx::vfs::AsyncIoContext &m_context;
-};
-
 [[nodiscard]] bool in_flight(const nx::vfs::AssetPipelineStage stage) noexcept {
   using Stage = nx::vfs::AssetPipelineStage;
   return stage == Stage::Queued || stage == Stage::Acquiring ||
@@ -301,7 +278,7 @@ void SpineSystem::start_load(const nx::string_view path,
               const nx::cancellation_token &cancellation) {
             cancellation.throw_if_requested();
             GatheredSkeleton gathered;
-            ContextSpineReader reader(context);
+            nx::vfs::ContextSourceReader reader(context);
             gathered.ok = gather_skeleton(path.view(), reader, gathered.source,
                                           gathered.error);
             return gathered;

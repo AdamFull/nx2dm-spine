@@ -4,7 +4,6 @@
 
 #include "core/foundation/diagnostics/log.h"
 #include "core/foundation/platform/filesystem.h"
-#include "core/foundation/serialization/asset_policy.h"
 #include "core/foundation/strings/format.h"
 #include "core/foundation/vfs/vfs.h"
 #include "rendering/interop/nx_interop.h"
@@ -59,17 +58,9 @@ private:
   return {text.buffer(), nx::cast<usize>(text.length())};
 }
 
-[[nodiscard]] bool ends_with(const nx::string_view value,
-                             const nx::string_view suffix) noexcept {
-  return value.size() >= suffix.size() &&
-         value.substr(value.size() - suffix.size()) == suffix;
-}
-
 [[nodiscard]] nx::string beside(const nx::string_view descriptor,
                                 const nx::string_view relative) {
-  const nx::string_view dir = nx::fs::path::parent_path(descriptor);
-  return dir.empty() || dir == "/" ? nx::format("/{}", relative)
-                                   : nx::format("{}/{}", dir, relative);
+  return nx::fs::path::join(nx::fs::path::parent_path(descriptor), relative);
 }
 
 } // namespace
@@ -125,7 +116,7 @@ namespace {
   }
 
   ::spine::SkeletonData *data = nullptr;
-  if (ends_with(skeleton_path, ".skel")) {
+  if (skeleton_path.ends_with(".skel")) {
     ::spine::SkeletonBinary reader(*loaded->atlas);
     data = reader.readSkeletonData(
         reinterpret_cast<const unsigned char *>(skeleton.data()),
@@ -281,48 +272,30 @@ bool load_skeleton(const nx::string_view skeleton_path,
 #endif
 }
 
-nx::vfs::FileInfo VfsSpineReader::stat(const nx::string_view path) {
-  return nx::vfs::stat(path);
-}
-
-std::optional<nx::blob<u8>> VfsSpineReader::read(const nx::string_view path,
-                                                 const u64 max_bytes) {
-  const nx::vfs::FileInfo info = nx::vfs::stat(path);
-  if (!info.exists || info.is_directory || info.size > max_bytes)
-    return std::nullopt;
-  auto bytes = nx::vfs::read(path);
-  if (!bytes)
-    return std::nullopt;
-  return std::move(bytes.value());
-}
-
-bool gather_skeleton(const nx::string_view asset_path, SpineReader &reader,
-                     SpineSource &out, nx::string &error) {
+bool gather_skeleton(const nx::string_view asset_path,
+                     nx::vfs::SourceReader &reader, SpineSource &out,
+                     nx::string &error) {
   out = {};
   error.clear();
   try {
-    const bool explicit_cooked = ends_with(asset_path, ".nxb");
-    const nx::string descriptor_path =
-        explicit_cooked
-            ? nx::string(asset_path.substr(0, asset_path.size() - 4))
-            : nx::string(asset_path);
-    nx::string cooked_path(asset_path);
-    if (!explicit_cooked)
-      cooked_path += ".nxb";
+    const nx::vfs::CookedSibling paths = nx::vfs::cooked_sibling(asset_path);
+    const nx::string &descriptor_path = paths.authored_path;
+    const nx::string &cooked_path = paths.cooked_path;
     out.label = descriptor_path;
-    const nx::vfs::FileInfo cooked_info = reader.stat(cooked_path.view());
-    if (cooked_info.exists) {
-      if (cooked_info.is_directory ||
-          cooked_info.size > MAX_SPINE_BUNDLE_BYTES) {
-        error = nx::format("cooked Spine asset '{}' exceeds its size limit",
-                           cooked_path);
-        return false;
-      }
-      const std::optional<nx::blob<u8>> bytes =
-          reader.read(cooked_path.view(), MAX_SPINE_BUNDLE_BYTES);
+    nx::vfs::CookedOrAuthored file;
+    const nx::vfs::CookedReadError failure = nx::vfs::read_cooked_or_authored(
+        reader, paths,
+        {.cooked = MAX_SPINE_BUNDLE_BYTES,
+         .authored = MAX_SPINE_DESCRIPTOR_BYTES},
+        file);
+    if (failure != nx::vfs::CookedReadError::None) {
+      error = nx::vfs::describe(failure, cooked_path, descriptor_path,
+                                "Spine asset");
+      return false;
+    }
+    if (file.cooked) {
       const auto bundle =
-          bytes ? open_spine_bundle({bytes->data(), bytes->size()})
-                : std::nullopt;
+          open_spine_bundle({file.bytes.data(), file.bytes.size()});
       if (!bundle) {
         error = nx::format("cooked Spine asset '{}' is malformed", cooked_path);
         return false;
@@ -340,23 +313,11 @@ bool gather_skeleton(const nx::string_view asset_path, SpineReader &reader,
       out.dependencies.push_back(cooked_path);
       return true;
     }
-    if (explicit_cooked || !nx::asset_policy::can_fallback_to_authored_source(
-                               cooked_info.exists)) {
-      error = nx::format("no cooked Spine asset at '{}'", cooked_path);
-      return false;
-    }
 
-    const std::optional<nx::blob<u8>> text =
-        reader.read(descriptor_path.view(), MAX_SPINE_DESCRIPTOR_BYTES);
-    if (!text) {
-      error =
-          nx::format("no bounded Spine descriptor at '{}'", descriptor_path);
-      return false;
-    }
     SpineDescriptor descriptor;
     if (!parse_spine_descriptor(
-            nx::string_view(reinterpret_cast<const char *>(text->data()),
-                            text->size()),
+            nx::string_view(reinterpret_cast<const char *>(file.bytes.data()),
+                            file.bytes.size()),
             descriptor, error)) {
       error = nx::format("{}: {}", descriptor_path, error);
       return false;
@@ -418,7 +379,7 @@ bool build_gathered_skeleton(const SpineSource &source, TextureResolver resolve,
 bool load_skeleton(const nx::string_view asset_path, TextureResolver resolve,
                    SkeletonAsset &out, nx::string &error) {
   out = {};
-  VfsSpineReader reader;
+  nx::vfs::VfsSourceReader reader;
   SpineSource source;
   return gather_skeleton(asset_path, reader, source, error) &&
          build_gathered_skeleton(source, std::move(resolve), out, error);
