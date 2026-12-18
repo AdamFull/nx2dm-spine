@@ -247,8 +247,19 @@ SkeletonAsset SpineSystem::load_cached(const nx::string_view path,
 
 void SpineSystem::cache(const nx::string_view path,
                         const SkeletonAsset &asset) {
-  CachedAsset entry{asset, source_stamp(asset.dependencies())};
-  m_assets.insert_or_assign(nx::string(path), std::move(entry));
+  cache(path, asset, source_stamp(asset.dependencies()));
+}
+
+void SpineSystem::cache(const nx::string_view path, const SkeletonAsset &asset,
+                        const u64 stamp) {
+  m_assets.insert_or_assign(nx::string(path), CachedAsset{asset, stamp});
+}
+
+bool SpineSystem::loading(const nx::string_view path) const noexcept {
+  for (const LoadingSkeleton &load : m_loading)
+    if (load.path == path)
+      return true;
+  return false;
 }
 
 void SpineSystem::bind_loads(nx::vfs::AsyncIoService &io,
@@ -267,11 +278,8 @@ void SpineSystem::shutdown_loads() noexcept {
 
 void SpineSystem::want(const nx::string_view path) {
   if (m_assets.find(path) != m_assets.end() ||
-      m_failed.find(path) != m_failed.end())
+      m_failed.find(path) != m_failed.end() || loading(path))
     return;
-  for (const LoadingSkeleton &loading : m_loading)
-    if (loading.path == path)
-      return;
   if (!m_async) {
     nx::string why;
     if (!load_cached(path, &why).valid()) {
@@ -280,7 +288,11 @@ void SpineSystem::want(const nx::string_view path) {
     }
     return;
   }
+  start_load(path, {});
+}
 
+void SpineSystem::start_load(const nx::string_view path,
+                             const std::optional<u64> reload) {
   const nx::vfs::AssetLoadHandle handle = m_loads.request(
       {.key = path, .generation = ++m_load_generation},
       SkeletonLoadPipeline::AcquireFn(
@@ -308,7 +320,7 @@ void SpineSystem::want(const nx::string_view path) {
             return prepared;
           }));
   if (handle.valid())
-    m_loading.push_back({nx::string(path), handle});
+    m_loading.push_back({nx::string(path), handle, reload});
 }
 
 void SpineSystem::take_loads() {
@@ -335,11 +347,22 @@ void SpineSystem::take_loads() {
             // Pages bind here, on the owner thread, as textures that arrive
             // late do.
             (void)spine2d::refresh_textures(prepared.asset, m_resolve);
-            cache(loading.path.view(), prepared.asset);
+            if (loading.reload.has_value()) {
+              cache(loading.path.view(), prepared.asset, *loading.reload);
+              (void)m_reload_failed.erase(loading.path);
+              ++m_reloads_taken;
+              nx::logd("spine: reloaded '{}'", loading.path);
+            } else {
+              cache(loading.path.view(), prepared.asset);
+            }
             published = true;
             return true;
           });
-    if (!published) {
+    if (!published && loading.reload.has_value()) {
+      nx::logw("spine: '{}' changed but its last valid generation remains: {}",
+               loading.path, why);
+      m_reload_failed.insert_or_assign(loading.path, std::move(why));
+    } else if (!published) {
       nx::logw("spine: '{}' did not load: {}", loading.path, why);
       m_failed.insert_or_assign(loading.path, std::move(why));
     }
@@ -391,10 +414,17 @@ usize SpineSystem::reload_changed(
   m_failed.clear();
   usize count = 0;
   for (auto &[path, cached] : m_assets) {
+    if (loading(path.view()))
+      continue;
     const u64 changed = source_stamp(cached.asset.dependencies());
     if (changed == cached.stamp)
       continue;
     cached.stamp = changed;
+    if (m_async) {
+      start_load(path.view(), changed);
+      ++count;
+      continue;
+    }
 
     SkeletonAsset fresh;
     nx::string error;
@@ -406,7 +436,6 @@ usize SpineSystem::reload_changed(
     }
     (void)m_reload_failed.erase(path);
     cached.asset = fresh;
-    cached.stamp = source_stamp(fresh.dependencies());
     for (scene::registry_t *const registry : registries)
       registry->view<SpineComponent>().each(
           [&](const scene::Entity, SpineComponent &component) {
@@ -508,12 +537,13 @@ usize SpineSystem::pose_all(scene::registry_t &registry,
   take_loads();
   registry.view<SpineComponent>().each(
       [&](const scene::Entity, SpineComponent &component) {
-        if (component.asset.valid() || component.source.empty())
+        if (component.source.empty() ||
+            (component.asset.valid() && m_reloads_taken == 0))
           return;
         if (const auto cached = m_assets.find(component.source);
             cached != m_assets.end())
           component.asset = cached->second.asset;
-        else
+        else if (!component.asset.valid())
           want(component.source.view());
       });
 

@@ -5,7 +5,9 @@
 #include "fixture.h"
 
 #include "core/foundation/platform/filesystem.h"
+#include "core/foundation/threading/thread.h"
 #include "core/foundation/threading/thread_pool.h"
+#include "core/foundation/vfs/async_io.h"
 #include "core/foundation/vfs/vfs.h"
 #include "rendering/interop/2d/scene.h"
 #include "rendering/render2d/material_system.h"
@@ -16,6 +18,9 @@
 #include "spine/spine_system.h"
 
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 
 #include <spine/BlendMode.h>
 #include <spine/Animation.h>
@@ -723,6 +728,103 @@ TEST_CASE("spine: a cached skeleton no component uses is let go, with its "
   const scene::Entity again = attach();
   CHECK(registry.get<spine2d::SpineComponent>(again).asset.valid());
   CHECK(pages() == per_skeleton);
+}
+
+TEST_CASE("spine: a bound system reloads a changed skeleton off the frame, "
+          "keeping the last valid one through a malformed edit") {
+  NX_REQUIRE_FIXTURE();
+  namespace fs = std::filesystem;
+  const fs::path root =
+      fs::temp_directory_path() /
+      nx::format("nx_spine_reload_{}", nx::this_thread::os_id()).c_str();
+  std::error_code ignored;
+  fs::remove_all(root, ignored);
+  const fs::path dir = root / "spine/spineboy/export";
+  fs::create_directories(dir);
+  fs::copy(fs::path(nxm::spine_test::fixture_dir().data()) /
+               "spine/spineboy/export",
+           dir, fs::copy_options::overwrite_existing);
+  const fs::path bundle = dir / "spineboy.nxspine";
+  std::string original;
+  {
+    std::ifstream in(bundle, std::ios::binary);
+    original.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  REQUIRE_FALSE(original.empty());
+  const auto rewrite = [&](const std::string &bytes, const int seconds) {
+    const fs::file_time_type when = fs::last_write_time(bundle);
+    {
+      std::ofstream out(bundle, std::ios::binary | std::ios::trunc);
+      out.write(bytes.data(), nx::cast<std::streamsize>(bytes.size()));
+    }
+    fs::last_write_time(bundle, when + std::chrono::seconds(seconds));
+  };
+
+  nx::vfs::initialize();
+  nx::vfs::Device *const host =
+      nx::vfs::make_host_device(nx::fs::path_view(root.string().c_str()));
+  REQUIRE(host != nullptr);
+  REQUIRE(nx::vfs::mount("/", host));
+  {
+    nx::thread_pool io_threads(
+        {.thread_count = 1, .name = "nx-test-io", .blocking_threads = 2});
+    nx::thread_pool workers({.thread_count = 2});
+    nx::vfs::AsyncIoService io(io_threads, {.max_concurrent_requests = 2});
+    scene::registry_t registry = bare_registry();
+    spine2d::SpineSystem system;
+    system.set_texture_resolver(
+        spine2d::TextureResolver([](nx::string_view, bool) {
+          return NxTexture2D<float4>::from_indices(7, 1);
+        }));
+    system.bind_loads(io, workers);
+    const auto settle = [&] {
+      for (u32 frame = 0; frame < 2000; ++frame) {
+        (void)system.update(registry, 1.f / 60.f);
+        if (system.loads_in_flight() == 0)
+          return;
+        nx::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+    };
+
+    const scene::Entity e = registry.create();
+    registry.emplace<scene::WorldTransform2D>(e);
+    (void)system.request(registry, e, BUNDLE);
+    settle();
+    const spine2d::SkeletonAsset first =
+        registry.get<spine2d::SpineComponent>(e).asset;
+    REQUIRE(first.valid());
+    CHECK(system.reload_changed(registry) == 0u);
+
+    rewrite("not a spine bundle", 2);
+    CHECK(system.reload_changed(registry) == 1u);
+    CHECK(system.loads_in_flight() == 1u);
+    CHECK(system.reload_changed(registry) == 0u);
+    settle();
+    CHECK(registry.get<spine2d::SpineComponent>(e).asset.same_version(first));
+    CHECK_FALSE(system.failure(BUNDLE).empty());
+    CHECK_FALSE(system.failed(BUNDLE));
+
+    rewrite(original, 4);
+    CHECK(system.reload_changed(registry) == 1u);
+    CHECK(registry.get<spine2d::SpineComponent>(e).asset.same_version(first));
+    settle();
+    const spine2d::SkeletonAsset second =
+        registry.get<spine2d::SpineComponent>(e).asset;
+    REQUIRE(second.valid());
+    CHECK_FALSE(second.same_version(first));
+    CHECK(second.bone_count() == first.bone_count());
+    CHECK(system.failure(BUNDLE).empty());
+    const spine2d::SpineInstance *const instance =
+        registry.try_get<spine2d::SpineInstance>(e);
+    REQUIRE(instance != nullptr);
+    CHECK(instance->uses(second));
+    CHECK(system.reload_changed(registry) == 0u);
+
+    system.shutdown_loads();
+    registry.clear();
+  }
+  nx::vfs::shutdown();
+  fs::remove_all(root, ignored);
 }
 
 TEST_CASE("spine: a page that arrives after the load is drawn, not reloaded") {

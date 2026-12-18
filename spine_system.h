@@ -8,6 +8,7 @@
 #include "rendering/render2d/mesh_channel.h"
 #include "spine/spine_component.h"
 
+#include <optional>
 #include <span>
 
 namespace spine {
@@ -94,7 +95,9 @@ public:
   [[nodiscard]] SkeletonAsset load(nx::string_view path,
                                    nx::string *error = nullptr);
   /// Reloads the cached skeletons whose sources changed and points the
-  /// components of @p registries that use them at the new ones.
+  /// components of @p registries that use them at the new ones. A bound system
+  /// builds them off the frame, and each scene's next pose takes them up; a
+  /// malformed one leaves the last valid generation in place.
   [[nodiscard]] usize
   reload_changed(std::span<scene::registry_t *const> registries);
   [[nodiscard]] usize reload_changed(scene::registry_t &registry);
@@ -168,16 +171,22 @@ private:
   struct LoadingSkeleton {
     nx::string path;
     nx::vfs::AssetLoadHandle handle;
+    /// For a new generation of a cached skeleton, the stamp of its sources
+    /// when it was asked for, so an edit made meanwhile reloads it again.
+    std::optional<u64> reload;
   };
 
   /// Starts loading @p path unless it is cached, loading or failed.
   void want(nx::string_view path);
+  void start_load(nx::string_view path, std::optional<u64> reload);
+  [[nodiscard]] bool loading(nx::string_view path) const noexcept;
   /// The cached asset of @p path, loaded in place first if need be.
   [[nodiscard]] SkeletonAsset load_cached(nx::string_view path,
                                           nx::string *error);
   /// Publishes finished loads into the cache, binding their textures.
   void take_loads();
   void cache(nx::string_view path, const SkeletonAsset &asset);
+  void cache(nx::string_view path, const SkeletonAsset &asset, u64 stamp);
 
   void emit_range(EmitChunk &chunk, usize begin, usize end,
                   const SpineView &view) const;
@@ -194,6 +203,8 @@ private:
   bool m_async = false;
   u64 m_load_generation = 0;
   nx::vector<LoadingSkeleton> m_loading;
+  /// Reloads published off the frame; until one is, no pose looks for them.
+  u64 m_reloads_taken = 0;
   /// Why each path that failed did, until a hot reload clears it.
   nx::string_map<nx::string> m_failed;
   /// Why each cached path's newest reload failed, until one succeeds.
