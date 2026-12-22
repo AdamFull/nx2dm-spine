@@ -563,6 +563,59 @@ TEST_CASE("spine: an invalid component cannot retain a runtime pose") {
   CHECK_FALSE(registry.has<spine2d::SpineInstance>(e));
 }
 
+TEST_CASE("spine: a track stopped with a fade mixes out to the setup pose, one "
+          "stopped without keeps its last") {
+  const Loaded loaded;
+  NX_REQUIRE_FIXTURE();
+  REQUIRE(loaded.ok());
+
+  scene::registry_t registry = bare_registry();
+  spine2d::SpineSystem system;
+  const auto shape = [&] {
+    r2d::MeshChannel channel;
+    REQUIRE(system.emit(registry, channel, {}) > 0u);
+    return channel;
+  };
+  const auto apart = [](const r2d::MeshChannel &a, const r2d::MeshChannel &b) {
+    REQUIRE(a.vertices.size() == b.vertices.size());
+    f32 most = 0.f;
+    for (usize i = 0; i < a.vertices.size(); ++i)
+      most = std::max(most, nx::math::length(a.vertices[i].position -
+                                             b.vertices[i].position));
+    return most;
+  };
+
+  const scene::Entity e = place(registry, system, loaded.asset, {0.f, 0.f}, "");
+  spine2d::SpineInstance &instance = registry.get<spine2d::SpineInstance>(e);
+  system.update(registry, 0.f);
+  const r2d::MeshChannel setup = shape();
+
+  REQUIRE(instance.play("walk"));
+  system.update(registry, 0.5f);
+  const r2d::MeshChannel walking = shape();
+  const f32 stride = apart(walking, setup);
+  REQUIRE(stride > 0.01f);
+
+  instance.stop();
+  system.update(registry, 0.5f);
+  CHECK(apart(shape(), walking) < 1e-5f);
+
+  REQUIRE(instance.play("walk", true, 0, 0.f, 0.f, 0.5f));
+  system.update(registry, 0.f);
+  instance.stop(0, 0.4f);
+  system.update(registry, 0.f);
+  system.update(registry, 0.2f);
+  const f32 halfway = apart(shape(), setup);
+  CHECK(halfway > 0.1f * stride);
+  CHECK(halfway < 0.9f * stride);
+  system.update(registry, 0.3f);
+  system.update(registry, 0.1f);
+  CHECK(apart(shape(), setup) < 1e-4f);
+  // Spine clears a finished track in the update after its last mix.
+  system.update(registry, 0.1f);
+  CHECK(instance.animation()->getTrack(0) == nullptr);
+}
+
 TEST_CASE("spine: an animation the skeleton does not have is refused") {
   const Loaded loaded;
   NX_REQUIRE_FIXTURE();
@@ -576,6 +629,12 @@ TEST_CASE("spine: an animation the skeleton does not have is refused") {
 
   CHECK_FALSE(instance.play("no-such-animation"));
   CHECK_FALSE(instance.queue("no-such-animation"));
+  CHECK_FALSE(instance.play(""));
+  CHECK_FALSE(instance.queue(""));
+  f32 duration = 0.f;
+  CHECK_FALSE(instance.animation_duration("", duration));
+  CHECK_FALSE(instance.set_skin(""));
+  CHECK_FALSE(loaded.asset.has_animation(""));
   CHECK(instance.play("walk"));
   CHECK(instance.queue("jump", false, 0.5f));
   CHECK_FALSE(instance.set_skin("no-such-skin"));

@@ -20,6 +20,12 @@ namespace {
   return ::spine::String(copy.c_str());
 }
 
+// spine-cpp asserts on an empty name; here it is one more unknown name.
+[[nodiscard]] ::spine::Animation *find_animation(::spine::SkeletonData &data,
+                                                 const nx::string_view name) {
+  return name.empty() ? nullptr : data.findAnimation(owned(name));
+}
+
 [[nodiscard]] nx::string_view view_of(const ::spine::String &text) noexcept {
   return {text.buffer(), nx::cast<usize>(text.length())};
 }
@@ -160,7 +166,7 @@ bool SpineInstance::play(const nx::string_view name, const bool loop,
   if (m_animation == nullptr)
     return false;
   ::spine::Animation *const found =
-      m_animation->getData().getSkeletonData().findAnimation(owned(name));
+      find_animation(m_animation->getData().getSkeletonData(), name);
   if (found == nullptr)
     return false;
   ::spine::TrackEntry &entry = m_animation->setAnimation(track, *found, loop);
@@ -225,7 +231,7 @@ bool SpineInstance::animation_duration(const nx::string_view name,
   if (m_animation == nullptr)
     return false;
   ::spine::Animation *const found =
-      m_animation->getData().getSkeletonData().findAnimation(owned(name));
+      find_animation(m_animation->getData().getSkeletonData(), name);
   if (found == nullptr)
     return false;
   duration = found->getDuration();
@@ -247,15 +253,19 @@ bool SpineInstance::queue(const nx::string_view name, const bool loop,
   if (m_animation == nullptr)
     return false;
   ::spine::Animation *const found =
-      m_animation->getData().getSkeletonData().findAnimation(owned(name));
+      find_animation(m_animation->getData().getSkeletonData(), name);
   if (found == nullptr)
     return false;
   m_animation->addAnimation(track, *found, loop, delay);
   return true;
 }
 
-void SpineInstance::stop(const usize track) {
-  if (m_animation != nullptr)
+void SpineInstance::stop(const usize track, const f32 fade) {
+  if (m_animation == nullptr || m_animation->getTrack(track) == nullptr)
+    return;
+  if (fade > 0.f)
+    m_animation->setEmptyAnimation(track, fade);
+  else
     m_animation->clearTrack(track);
 }
 
@@ -270,7 +280,8 @@ bool SpineInstance::set_skins(const std::span<const nx::string> names) {
   nx::small_vector<::spine::Skin *, 2> found;
   for (const nx::string &name : names) {
     ::spine::Skin *const skin =
-        m_skeleton->getData().findSkin(owned(name.view()));
+        name.empty() ? nullptr
+                     : m_skeleton->getData().findSkin(owned(name.view()));
     if (skin == nullptr)
       return false;
     found.push_back(skin);

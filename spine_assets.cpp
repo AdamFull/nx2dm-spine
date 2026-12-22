@@ -190,7 +190,7 @@ usize SkeletonAsset::skin_count() const noexcept {
 }
 
 bool SkeletonAsset::has_animation(const nx::string_view name) const noexcept {
-  if (data() == nullptr)
+  if (data() == nullptr || name.empty())
     return false;
   const nx::string owned(name);
   return data()->findAnimation(::spine::String(owned.c_str())) != nullptr;

@@ -8,6 +8,8 @@
 
 #include <spine/AnimationState.h>
 
+#include <optional>
+
 namespace nxe::spine2d {
 namespace {
 
@@ -61,11 +63,12 @@ void expose_spine_services(script::Host &host, ModuleContext &ctx,
                                           track_of(track));
                  });
 
-  host.expose_as("spine_stop", [&ctx](const sys::Entity e, const f32 track) {
+  host.expose_as("spine_stop", [&ctx](const sys::Entity e, const f32 track,
+                                      const std::optional<f32> fade) {
     SpineInstance *const instance = instance_of(ctx, e);
     if (instance == nullptr)
       return false;
-    instance->stop(track_of(track));
+    instance->stop(track_of(track), fade.value_or(0.f));
     return true;
   });
 

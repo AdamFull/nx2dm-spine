@@ -117,7 +117,10 @@ public:
             f32 start_time = 0.f);
   bool queue(nx::string_view name, bool loop = true, f32 delay = 0.f,
              usize track = 0);
-  void stop(usize track = 0);
+  /// Ends what plays on @p track, mixing its pose out over @p fade seconds.
+  /// With no fade the skeleton stays as the track left it until another poses
+  /// it.
+  void stop(usize track = 0, f32 fade = 0.f);
   bool set_speed(f32 speed, usize track = 0);
   [[nodiscard]] bool animation_duration(nx::string_view name,
                                         f32 &duration) const;

@@ -10,7 +10,7 @@
     },
     {
       "name": "spine_stop",
-      "signature": "(number,number)->(boolean)"
+      "signature": "(number,number,number?)->(boolean)"
     },
     {
       "name": "spine_skin",
