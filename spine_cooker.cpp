@@ -23,19 +23,27 @@ struct Inputs {
   nx::blob<u8> atlas;
 };
 
-[[nodiscard]] bool read_inputs(const nx::string_view source, Inputs &out,
+[[nodiscard]] bool read_inputs(const CookContext &context, Inputs &out,
                                nx::string &error) {
-  const auto text = nx::fs::file_read_text(source);
-  if (!text || text->size() > nxe::spine2d::MAX_SPINE_DESCRIPTOR_BYTES) {
-    error = "descriptor is missing or exceeds its size limit";
+  const nx::string_view source = context.source;
+  const auto text = read_source_text(context, source);
+  if (!text) {
+    error = nx::format("cannot read it: {}", to_string(text.error().kind));
+    return false;
+  }
+  if (text->size() > nxe::spine2d::MAX_SPINE_DESCRIPTOR_BYTES) {
+    error = nx::format("it is larger than {} bytes",
+                       nxe::spine2d::MAX_SPINE_DESCRIPTOR_BYTES);
     return false;
   }
   Inputs loaded;
-  const auto descriptor_json =
-      nx::json::normalize_asset_document(text->view());
-  if (!descriptor_json ||
-      !nxe::spine2d::parse_spine_descriptor(
-          descriptor_json->view(), loaded.descriptor, error))
+  const auto descriptor_json = nx::json::normalize_asset_document(text->view());
+  if (!descriptor_json) {
+    error = descriptor_json.error().message();
+    return false;
+  }
+  if (!nxe::spine2d::parse_spine_descriptor(descriptor_json->view(),
+                                            loaded.descriptor, error))
     return false;
   const nx::string_view parent = nx::fs::path::parent_path(source);
   const nx::string skeleton =
@@ -60,7 +68,8 @@ struct Inputs {
         skeleton_bytes->size());
     const auto normalized = nx::json::normalize_asset_document(skeleton_text);
     if (!normalized) {
-      error = nx::string("skeleton '") + skeleton + "' is not valid JSON";
+      error = nx::format("skeleton '{}' is not valid JSON: {}", skeleton,
+                         normalized.error().message());
       return false;
     }
     nx::blob<u8> normalized_bytes(normalized->size());
@@ -93,7 +102,7 @@ struct Inputs {
 [[nodiscard]] bool cook_spine(const CookContext &context, CookOutputs &) {
   Inputs inputs;
   nx::string error;
-  if (!read_inputs(context.source, inputs, error)) {
+  if (!read_inputs(context, inputs, error)) {
     context.report(
         nx::format("Spine '{}' is invalid: {}", context.source, error));
     return false;
@@ -101,14 +110,17 @@ struct Inputs {
   const auto cooked = nxe::spine2d::encode_spine_bundle(
       inputs.descriptor, {inputs.skeleton.data(), inputs.skeleton.size()},
       {inputs.atlas.data(), inputs.atlas.size()});
-  return cooked && static_cast<bool>(nx::fs::file_write_atomic(
-                       context.output, {cooked->data(), cooked->size()}));
+  if (!cooked) {
+    context.report("its files do not fit in one bundle");
+    return false;
+  }
+  return write_output(context, {cooked->data(), cooked->size()});
 }
 
 void hash_spine_dependencies(nx::fnv1a64 &hash, const CookContext &context) {
   Inputs inputs;
   nx::string error;
-  if (!read_inputs(context.source, inputs, error)) {
+  if (!read_inputs(context, inputs, error)) {
     hash.combine_bytes(error.data(), error.size());
     return;
   }
